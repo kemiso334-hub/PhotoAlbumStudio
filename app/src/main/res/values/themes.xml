@@ -1,0 +1,15 @@
+<resources>
+    <style name="Theme.PhotoAlbumStudio" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/surface_2</item>
+        <item name="android:textColorPrimary">@color/on_surface</item>
+        <item name="android:textColorSecondary">@color/on_surface_2</item>
+        <item name="android:colorPrimary">@color/primary</item>
+        <item name="android:colorPrimaryDark">@color/primary_dark</item>
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:colorEdgeEffect">@color/primary_light</item>
+    </style>
+
+    <style name="Widget.PhotoAlbumStudio.Card" parent="">
+        <item name="android:background">@drawable/bg_card</item>
+    </style>
+</resources>

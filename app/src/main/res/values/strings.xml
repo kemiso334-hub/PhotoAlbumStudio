@@ -1,0 +1,38 @@
+<resources>
+    <string name="app_name">ألبوم الصور ستوديو</string>
+
+    <!-- Main screen -->
+    <string name="action_select_photos">اختيار الصور</string>
+    <string name="action_create_album">إنشاء الألبوم</string>
+    <string name="action_preview_album">معاينة الألبوم</string>
+    <string name="action_export_pdf">تصدير ملف PDF</string>
+    <string name="action_print_album">طباعة الألبوم</string>
+    <string name="action_share_album">مشاركة الألبوم</string>
+
+    <string name="selected_count">الصور المختارة: %d</string>
+    <string name="estimated_pages">الصفحات المتوقعة: %d</string>
+    <string name="no_selection">لم يتم تحديد أي صور بعد</string>
+    <string name="select_photos_prompt">اختر الصور من المعرض لإنشاء ألبوم احترافي</string>
+
+    <!-- Preview -->
+    <string name="preview_title">معاينة صفحات الألبوم</string>
+    <string name="change_layout">تغيير تخطيط الصفحة</string>
+    <string name="shuffle_layouts">خلط التخطيطات</string>
+    <string name="page_label">الصفحة %d</string>
+    <string name="images_per_page">صورة × 4 في كل صفحة</string>
+
+    <!-- Dialogs / messages -->
+    <string name="msg_select_at_least_four">الرجاء اختيار 4 صور على الأقل لإنشاء صفحة واحدة.</string>
+    <string name="msg_pdf_exported">تم تصدير ملف PDF بنجاح:</string>
+    <string name="msg_export_failed">فشل تصدير ملف PDF</string>
+    <string name="msg_printing">جاري إرسال الألبوم إلى الطابعة…</string>
+    <string name="msg_sharing">جاري مشاركة ملف PDF…</string>
+    <string name="msg_no_pages">لا توجد صفحات للمعالجة</string>
+    <string name="msg_layout_applied">تم تطبيق التخطيط على الصفحة</string>
+    <string name="msg_layouts_shuffled">تم خلط التخطيطات عبر الألبوم</string>
+
+    <string name="ok">موافق</string>
+    <string name="cancel">إلغاء</string>
+    <string name="save">حفظ</string>
+    <string name="choose_location">اختر موقع الحفظ</string>
+</resources>

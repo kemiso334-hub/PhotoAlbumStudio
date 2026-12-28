@@ -1,0 +1,65 @@
+name: Build Release APK
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build signed Release APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: 17
+          distribution: temurin
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Gradle 8.7
+        run: |
+          wget -q https://services.gradle.org/distributions/gradle-8.7-bin.zip -O "$RUNNER_TEMP/gradle.zip"
+          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$HOME"
+          echo "GRADLE_USER_HOME=$RUNNER_TEMP/gradle-home" >> "$GITHUB_ENV"
+          echo "$HOME/gradle-8.7/bin" >> "$GITHUB_PATH"
+
+      - name: Write local.properties (Android SDK location)
+        run: |
+          mkdir -p "$RUNNER_TEMP/gradle-home"
+          printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
+
+      - name: Generate release signing keystore
+        run: |
+          mkdir -p "$HOME/.android/release-keys/photoalbum"
+          keytool -genkeypair \
+            -keystore "$HOME/.android/release-keys/photoalbum/photoalbum-release.jks" \
+            -storepass photoalbum -keypass photoalbum \
+            -alias photoalbum-release -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Photo Album Studio,O=Photo Album Studio,C=US" >/dev/null 2>&1
+
+      - name: Build Release APK
+        env:
+          PHOTO_ALBUM_RELEASE_KEYSTORE: "$HOME/.android/release-keys/photoalbum/photoalbum-release.jks"
+          PHOTO_ALBUM_RELEASE_STORE_PASSWORD: photoalbum
+          PHOTO_ALBUM_RELEASE_KEY_ALIAS: photoalbum-release
+          PHOTO_ALBUM_RELEASE_KEY_PASSWORD: photoalbum
+        run: |
+          gradle :app:assembleRelease --no-daemon
+
+      - name: List produced APKs
+        run: |
+          find app/build -name "*.apk" -type f -exec ls -lh {} \;
+
+      - name: Upload signed Release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: PhotoAlbumStudio-release-apk
+          path: app/build/**/PhotoAlbumStudio-release.apk
+          retention-days: 30
