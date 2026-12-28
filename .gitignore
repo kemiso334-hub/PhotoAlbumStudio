@@ -1,0 +1,19 @@
+# Built application files
+*.apk
+*.aab
+*.idsig
+
+# Gradle
+.gradle/
+build/
+
+# Local configuration
+local.properties
+
+# IDE
+.idea/
+*.iml
+*.iws
+
+# OS
+.DS_Store

@@ -17,9 +17,10 @@
 | التحقق من الحزمة | `aapt2 dump badging`: package=`com.photoalbumstudio`، compileSdk=36، targetSdk=36، minSdk=29 |
 
 ## ما تم إصلاحه (سبب الإغلاق المباشر)
-المشكلة المحتملة التي تسبب إغلاق التطبيق فور apertura كانت في سلسلة البناء المحلية: تم استخدام مترجم كوتلن 2.5.0 مع أداة d8/R8 في Build-tools 36، مما أصدر تحذيراً بشأن عدم توافق بيانات كوتلن وقد يؤدي إلى إنتاج ملف dex معطلاً.
-- تم التحول إلى مترجم كوتلن 1.9.22 ومكتبة kotlin-stdlib-1.9.22 المتوافقة مع d8.
-- اختفى تحذير "kotlin metadata" من البناء، وأصبح ملف APK صالحاً وموقعاً ومدعوماً.
+1. تم التحول إلى مترجم كوتلن 1.9.22 ومكتبة kotlin-stdlib-1.9.22 المتوافقة مع d8 (كان استخدام كوتلن 2.5.0 مع Build-tools 36 يصدر تحذيراً بشأن عدم توافق بيانات كوتلن وقد ينتج ملف dex معطلاً يؤدي إلى الإغلاق المباشر).
+2. أُضيفت فئة `PhotoAlbumApplication` مع معالج استثناءات غير الملتقط (`Thread.UncaughtExceptionHandler`) الذي يسجل آخر انهيار في ملف `cacheDir/last_crash.txt` لتسهيل التشخيص عند opening التطبيق على جهاز فعلي.
+3. تم تحديث `AndroidManifest.xml` لإضافة `android:name=".PhotoAlbumApplication"` وصلاحيات `READ_EXTERNAL_STORAGE` للأجهزة التي تعمل بنظام Android 10-12 (إلى جانب `READ_MEDIA_IMAGES` لـ Android 13+).
+4. أُعلن عن نشاط `PdfExportActivity` في ملف الإ.XmlManifest.
 
 ## سير عمل构建 GitHub Actions
 أُضيف ملف `.github/workflows/build.yml` الذي ينفذ عند كل دفع إلى الفرع `main` وعند التشغيل اليدوي:
