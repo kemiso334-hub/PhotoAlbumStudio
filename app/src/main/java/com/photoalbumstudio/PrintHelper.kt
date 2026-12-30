@@ -135,31 +135,23 @@ object PrintHelper {
     private val PAGE_H = (297f * MM_TO_PX).toInt()
 
     private fun computeSlots(template: PageTemplate): List<RectF> {
-        val lo = 0.05f
-        val hi = 0.97f
+        val lo = 0f
+        val hi = 1f
         val span = hi - lo
         val cw = PAGE_W.toFloat()
         val ch = PAGE_H.toFloat()
-        val expandX = cw * 0.030f
-        val expandY = ch * 0.030f
         return template.slots.map { n ->
-            val r = RectF(
+            RectF(
                 (n.left - lo) / span * cw,
                 (n.top - lo) / span * ch,
                 (n.right - lo) / span * cw,
                 (n.bottom - lo) / span * ch
             )
-            r.inset(-expandX, -expandY)
-            r.left = r.left.coerceAtLeast(0f)
-            r.top = r.top.coerceAtLeast(0f)
-            r.right = r.right.coerceAtMost(PAGE_W.toFloat())
-            r.bottom = r.bottom.coerceAtMost(PAGE_H.toFloat())
-            r
         }
     }
 
     private fun drawCenterInside(canvas: Canvas, bmp: Bitmap, slot: RectF) {
-        val scale = Math.max(slot.width() / bmp.width.toFloat(), slot.height() / bmp.height.toFloat())
+        val scale = Math.min(slot.width() / bmp.width.toFloat(), slot.height() / bmp.height.toFloat())
         val dw = bmp.width * scale
         val dh = bmp.height * scale
         val dx = slot.left + (slot.width() - dw) / 2f

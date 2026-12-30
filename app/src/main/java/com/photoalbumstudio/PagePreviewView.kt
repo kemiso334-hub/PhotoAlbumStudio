@@ -14,10 +14,9 @@ import android.widget.Toast
 
 /**
  * Renders one album page with manual photo arrangement and resizing.
- * Each photo can be dragged (repositioned) and pinched (zoomed) within its
- * allocated slot. Aspect ratio is preserved by center-crop scaling.
- *
- * Changes are reported immediately via [onTransformChanged] (page, slot, transform).
+ * - Zero margins: photos reach the page edges (no padding between slots/page).
+ * - Full photo visible: each photo is fit-inside its slot (aspect preserved).
+ * - Drag to reposition, pinch to zoom within the slot; changes redraw immediately.
  */
 class PagePreviewView @JvmOverloads constructor(
     context: Context,
@@ -44,9 +43,7 @@ class PagePreviewView @JvmOverloads constructor(
     var uris: List<Uri> = emptyList()
     var template: PageTemplate = Templates.byId(1)
 
-    /** Per-slot transforms (scale, dx, dy). Persisted by the host. */
     var transforms: MutableList<PhotoTransform> = mutableListOf()
-
     var onTransformChanged: ((Int, PhotoTransform) -> Unit)? = null
 
     private val bitmaps = mutableListOf<Bitmap?>()
@@ -99,18 +96,20 @@ class PagePreviewView @JvmOverloads constructor(
         pageW = w
         pageH = h
 
+        // Zero margins: content area fills the whole view.
         contentRect.set(0f, 0f, w, h)
-        val pad = 0.05f * Math.min(w, h)
-        contentRect.set(pad, pad, w - pad, h - pad)
 
         val slots = template.slots
+        val lo = 0.05f
+        val hi = 0.97f
+        val span = hi - lo
         for (i in slots.indices) {
             val s = slots[i]
             slotRects[i].set(
-                contentRect.left + s.left * contentRect.width(),
-                contentRect.top + s.top * contentRect.height(),
-                contentRect.left + s.right * contentRect.width(),
-                contentRect.top + s.bottom * contentRect.height()
+                (s.left - lo) / span * w,
+                (s.top - lo) / span * h,
+                (s.right - lo) / span * w,
+                (s.bottom - lo) / span * h
             )
         }
         if (!decoded) decodeBitmaps()
@@ -149,7 +148,8 @@ class PagePreviewView @JvmOverloads constructor(
     }
 
     private fun drawSlot(canvas: Canvas, bmp: Bitmap, slot: RectF, t: PhotoTransform) {
-        val baseScale = Math.max(slot.width() / bmp.width.toFloat(), slot.height() / bmp.height.toFloat())
+        // Fit-inside (full photo visible), aspect preserved.
+        val baseScale = Math.min(slot.width() / bmp.width.toFloat(), slot.height() / bmp.height.toFloat())
         val scale = baseScale * t.scale
         val dw = bmp.width * scale
         val dh = bmp.height * scale
@@ -204,7 +204,6 @@ class PagePreviewView @JvmOverloads constructor(
     }
 }
 
-/** Per-photo transform: scale (zoom) and translation (pan). */
 data class PhotoTransform(
     val scale: Float = 1f,
     val dx: Float = 0f,
