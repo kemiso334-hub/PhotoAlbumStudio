@@ -3,7 +3,6 @@ package com.photoalbumstudio
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import androidx.core.content.FileProvider
 import java.io.File
 
 object ShareHelper {
@@ -28,11 +27,7 @@ object ShareHelper {
         }
         if (!ok || !pdfFile.exists()) return
 
-        val contentUri = FileProvider.getUriForFile(
-            context,
-            "com.photoalbumstudio.fileprovider",
-            pdfFile
-        )
+        val contentUri = Uri.fromFile(pdfFile)
 
         val send = Intent(Intent.ACTION_SEND).apply {
             type = "application/pdf"

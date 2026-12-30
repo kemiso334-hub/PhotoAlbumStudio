@@ -65,7 +65,12 @@ find "$SRC_JAVA" -name '*.kt' > build/kotlin_sources.txt
 jar cf build/classes.jar -C build/kotlin_classes .
 
 # 3) Dex with d8.
-d8 --min-api "$MIN_SDK" --lib "$ANDROID_JAR" --lib "$KOTLIN_STDLIB" --output build/dex build/classes.jar
+# Collect dependency classes jars for dexing (needed for FileProvider, RecyclerView, ExifInterface, etc.)
+DEP_JARS=""
+for j in $(find "$TRANSFORMS" -path "*transformed/*/jars/classes.jar" 2>/dev/null | sort -u); do
+    DEP_JARS="$DEP_JARS $j"
+done
+d8 --min-api "$MIN_SDK" --lib "$ANDROID_JAR" --output build/dex build/classes.jar "$KOTLIN_STDLIB" $DEP_JARS
 
 # 4) Package (dex appended last keeps resources.arsc stored & 4-byte aligned).
 cp build/base.apk build/unsigned.apk
