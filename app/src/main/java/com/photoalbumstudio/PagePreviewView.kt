@@ -94,7 +94,7 @@ class PagePreviewView @JvmOverloads constructor(
         val reqH = contentRect.height().toInt().coerceAtLeast(1)
         for (i in uris.indices) {
             if (i >= slotRects.size) break
-            val bmp = context.decodeSampledBitmap(uris[i], reqW, reqH)
+            val bmp = ImageUtil.decodeSampledBitmap(context.contentResolver, uris[i], reqW, reqH)
             bitmaps[i] = bmp
             if (bmp == null) {
                 Toast.makeText(context, "فشل تحميل الصورة ${i + 1}", Toast.LENGTH_SHORT).show()

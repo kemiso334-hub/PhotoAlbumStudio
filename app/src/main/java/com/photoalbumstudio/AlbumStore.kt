@@ -126,7 +126,7 @@ object AlbumStore {
         pageTemplates.clear()
         var prev = -1
         for (i in 0 until n) {
-            val cand: Int
+            var cand: Int
             if (fixedLayoutMode && fixedTemplateId != 0) {
                 pageTemplates.add(fixedTemplateId)
                 continue
