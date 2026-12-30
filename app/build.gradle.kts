@@ -21,12 +21,10 @@ android {
         create("release") {
             val ksPath = System.getenv("PHOTO_ALBUM_RELEASE_KEYSTORE")
                 ?: "${System.getProperty("user.home")}/.android/release-keys/photoalbum/photoalbum-release.jks"
-            if (File(ksPath).exists()) {
-                storeFile = File(ksPath)
-                storePassword = System.getenv("PHOTO_ALBUM_RELEASE_STORE_PASSWORD") ?: "photoalbum"
-                keyAlias = System.getenv("PHOTO_ALBUM_RELEASE_KEY_ALIAS") ?: "photoalbum-release"
-                keyPassword = System.getenv("PHOTO_ALBUM_RELEASE_KEY_PASSWORD") ?: "photoalbum"
-            }
+            storeFile = File(ksPath)
+            storePassword = System.getenv("PHOTO_ALBUM_RELEASE_STORE_PASSWORD") ?: "photoalbum"
+            keyAlias = System.getenv("PHOTO_ALBUM_RELEASE_KEY_ALIAS") ?: "photoalbum-release"
+            keyPassword = System.getenv("PHOTO_ALBUM_RELEASE_KEY_PASSWORD") ?: "photoalbum"
         }
     }
 
