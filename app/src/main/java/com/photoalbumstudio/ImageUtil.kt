@@ -56,7 +56,7 @@ object ImageUtil {
         val displayW = if (swap) outH else outW
         val displayH = if (swap) outW else outH
 
-        val inSample = computeInSampleSize(displayW, displayH, reqWidth, reqHeight)
+        val inSample = computeInSampleSize(outW, outH, reqWidth, reqHeight)
 
         // Reopen stream for the real decode (bounds pass consumed it).
         val fd2 = resolver.openFileDescriptor(uri, "r") ?: return null

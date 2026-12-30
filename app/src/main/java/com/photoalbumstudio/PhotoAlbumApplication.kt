@@ -15,11 +15,11 @@ class PhotoAlbumApplication : Application(), Thread.UncaughtExceptionHandler {
         Thread.setDefaultUncaughtExceptionHandler(this)
     }
 
-    override fun uncaughtException(thread: Thread?, throwable: Throwable?) {
-        val msg = throwable?.message ?: "Unknown crash"
+    override fun uncaughtException(thread: Thread, throwable: Throwable) {
+        val msg = throwable.message ?: "Unknown crash"
         // Save crash info to a file in cache for later inspection.
         try {
-            val log = "CRASH at ${java.lang.System.currentTimeMillis()}\n$msg\n${throwable?.stackTrace?.joinToString("\n") { it.toString() } ?: ""}\n"
+            val log = "CRASH at ${java.lang.System.currentTimeMillis()}\n$msg\n${throwable.stackTrace.joinToString("\n") { it.toString() }}\n"
             val f = java.io.File(cacheDir, "last_crash.txt")
             f.writeText(log)
         } catch (_: Exception) {}

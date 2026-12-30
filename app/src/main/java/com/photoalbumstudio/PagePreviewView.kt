@@ -1,7 +1,6 @@
 package com.photoalbumstudio
 
 import android.content.Context
-import android.content.res.TypedArray
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -9,12 +8,12 @@ import android.graphics.RectF
 import android.net.Uri
 import android.util.AttributeSet
 import android.view.View
-import androidx.core.content.ContextCompat
+import android.widget.Toast
 
 /**
- * Renders one album page: white paper background, four image slots laid out by the
- * assigned editorial template. Images are fitted centerInside (kept in proportion,
- * never stretched, never cropped beyond the slot).
+ * Renders one album page: white paper background, image slots laid out by the
+ * assigned template. Each photo fills its slot (center-crop, aspect kept) while
+ * supporting a variable number of photos per page.
  */
 class PagePreviewView @JvmOverloads constructor(
     context: Context,
@@ -32,139 +31,111 @@ class PagePreviewView @JvmOverloads constructor(
         style = Paint.Style.STROKE
         strokeWidth = 1f
     }
+    private val slotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFFFFFFF.toInt()
+        style = Paint.Style.STROKE
+        strokeWidth = 2f
+    }
 
     var uris: List<Uri> = emptyList()
     var template: PageTemplate = Templates.byId(1)
-    private val bitmaps = arrayOfNulls<Bitmap>(4)
-    private var decoded = false
-    private val slotRects = Array(4) { RectF() }
+    private val bitmaps = mutableListOf<Bitmap?>()
+    private val slotRects = mutableListOf<RectF>()
     private val contentRect = RectF()
-    private var measuring = false
-
-    constructor(context: Context, uris: List<Uri>, template: PageTemplate) : this(context) {
-        this.uris = uris
-        this.template = template
-    }
+    private var pageW = 0f
+    private var pageH = 0f
 
     fun setPage(uris: List<Uri>, template: PageTemplate) {
         this.uris = uris
         this.template = template
         recycleBitmaps()
+        bitmaps.clear()
+        slotRects.clear()
+        (0 until template.slots.size).forEach { bitmaps.add(null); slotRects.add(RectF()) }
         decoded = false
         requestLayout()
         invalidate()
     }
 
+    private var decoded = false
+
+    fun recycleBitmaps() {
+        bitmaps.forEach { if (it != null) it.recycle() }
+    }
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        measuring = true
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
-        measuring = false
-        val w = measuredWidth
-        val h = measuredHeight
-        // Render as a portrait sheet: width fixed, height = width * sqrt(2) (A4 ratio),
-        // but never exceed the offered height.
-        val sheetH = (w * 1.4142f).toInt()
-        val finalH = if (sheetH <= h) sheetH else h
-        if (finalH != h || measuredWidth != w) {
-            setMeasuredDimension(w, finalH)
-        }
-        if (!decoded && w > 0 && finalH > 0) {
-            decodeBitmaps(w, finalH)
-        }
-    }
+        val w = measuredWidth.toFloat()
+        val h = measuredHeight.toFloat()
+        pageW = w
+        pageH = h
 
-    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
-        super.onLayout(changed, l, t, r, b)
-        if (changed || slotRects.any { it.isEmpty }) {
-            computeSlots(width, height)
-            if (!decoded && width > 0 && height > 0) {
-                decodeBitmaps(width, height)
-            }
-        }
-    }
+        contentRect.set(0f, 0f, w, h)
+        val pad = 0.05f * Math.min(w, h)
+        contentRect.set(pad, pad, w - pad, h - pad)
 
-    override fun onDraw(canvas: Canvas) {
-        val w = width.toFloat()
-        val h = height.toFloat()
-        // Shadow sheet.
-        val shadow = RectF(4f, 4f, w, h)
-        canvas.drawRoundRect(shadow, 12f, 12f, shadowPaint)
-        // Paper.
-        contentRect.set(0f, 0f, w - 4f, h - 4f)
-        canvas.drawRoundRect(contentRect, 12f, 12f, paperPaint)
-
-        if (slotRects.any { it.width() <= 0 || it.height() <= 0 }) computeSlots(width, height)
-
-        for (i in template.slots.indices) {
-            val slot = slotRects[i]
-            if (slot.width() <= 0 || slot.height() <= 0) continue
-            val bmp = bitmaps[i]
-            if (bmp != null && !bmp.isRecycled) {
-                drawBitmapCenterInside(canvas, bmp, slot)
-            } else {
-                // Empty placeholder slot.
-                canvas.drawRoundRect(slot, 6f, 6f, borderPaint)
-            }
-            canvas.drawRoundRect(slot, 6f, 6f, borderPaint)
-        }
-    }
-
-    override fun onDetachedFromWindow() {
-        super.onDetachedFromWindow()
-        recycleBitmaps()
-    }
-
-    private fun computeSlots(viewW: Int, viewH: Int) {
-        // Paper content inset from view edges.
-        val pad = 8f
-        val cx = pad
-        val cy = pad
-        val cw = (viewW.toFloat() - pad * 2).coerceAtLeast(1f).toFloat()
-        val ch = (viewH.toFloat() - pad * 2).coerceAtLeast(1f).toFloat()
-        for (i in template.slots.indices) {
-            val n = template.slots[i]
+        val slots = template.slots
+        for (i in slots.indices) {
+            val s = slots[i]
             slotRects[i].set(
-                cx + n.left * cw,
-                cy + n.top * ch,
-                cx + n.right * cw,
-                cy + n.bottom * ch
+                contentRect.left + s.left * contentRect.width(),
+                contentRect.top + s.top * contentRect.height(),
+                contentRect.left + s.right * contentRect.width(),
+                contentRect.top + s.bottom * contentRect.height()
             )
         }
+        if (!decoded) decodeBitmaps()
     }
 
-    private fun decodeBitmaps(viewW: Int, viewH: Int) {
-        computeSlots(viewW, viewH)
-        val resolver = context.contentResolver
-        for (i in uris.indices) {
-            if (i >= 4) break
-            val slot = slotRects[i]
-            val reqW = slot.width().toInt().coerceAtLeast(1)
-            val reqH = slot.height().toInt().coerceAtLeast(1)
-            bitmaps[i] = ImageUtil.decodeSampledBitmap(resolver, uris[i], reqW, reqH)
-        }
+    private fun decodeBitmaps() {
         decoded = true
+        val context = context
+        val reqW = contentRect.width().toInt().coerceAtLeast(1)
+        val reqH = contentRect.height().toInt().coerceAtLeast(1)
+        for (i in uris.indices) {
+            if (i >= slotRects.size) break
+            val bmp = context.decodeSampledBitmap(uris[i], reqW, reqH)
+            bitmaps[i] = bmp
+            if (bmp == null) {
+                Toast.makeText(context, "فشل تحميل الصورة ${i + 1}", Toast.LENGTH_SHORT).show()
+            }
+        }
         invalidate()
     }
 
-    private fun recycleBitmaps() {
-        for (i in bitmaps.indices) {
-            val b = bitmaps[i]
-            if (b != null && !b.isRecycled) {
-                b.recycle()
-                bitmaps[i] = null
+    override fun onDraw(canvas: Canvas) {
+        canvas.drawRoundRect(contentRect, 8f, 8f, paperPaint)
+        canvas.drawRoundRect(contentRect, 8f, 8f, shadowPaint)
+        canvas.drawRoundRect(contentRect, 8f, 8f, borderPaint)
+
+        val slots = template.slots
+        for (i in slots.indices) {
+            val slot = slotRects[i]
+            val bmp = if (i < bitmaps.size) bitmaps.getOrNull(i) else null
+            if (bmp != null) {
+                drawSlot(canvas, bmp, slot)
             }
+            canvas.drawRoundRect(slot, 4f, 4f, slotPaint)
         }
-        decoded = false
     }
 
-    private fun drawBitmapCenterInside(canvas: Canvas, bmp: Bitmap, slot: RectF) {
-        val scale = Math.min(slot.width() / bmp.width, slot.height() / bmp.height)
+    private fun drawSlot(canvas: Canvas, bmp: Bitmap, slot: RectF) {
+        val scale = Math.max(slot.width() / bmp.width.toFloat(), slot.height() / bmp.height.toFloat())
         val dw = bmp.width * scale
         val dh = bmp.height * scale
         val dx = slot.left + (slot.width() - dw) / 2f
         val dy = slot.top + (slot.height() - dh) / 2f
-        val dst = RectF(dx, dy, dx + dw, dy + dh)
-        canvas.drawBitmap(bmp, null, dst, null)
+        canvas.save()
+        canvas.clipRect(slot)
+        canvas.drawBitmap(bmp, null, RectF(dx, dy, dx + dw, dy + dh), null)
+        canvas.restore()
     }
 
+    fun slotRect(index: Int): RectF? = if (index in slotRects.indices) slotRects[index] else null
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        recycleBitmaps()
+        bitmaps.clear()
+    }
 }

@@ -19,7 +19,6 @@ object PdfExporter {
     private val MM_TO_PX = DPI / 25.4f
     private val PAGE_W = (210f * MM_TO_PX).toInt()
     private val PAGE_H = (297f * MM_TO_PX).toInt()
-    private val MARGIN = 0.05f
 
     /**
      * Render [pages] (each exactly four URIs) with their templates into a PDF written to [out].
@@ -86,24 +85,46 @@ object PdfExporter {
     }
 
     private fun computeSlots(template: PageTemplate): List<RectF> {
-        val padW = PAGE_W * MARGIN
-        val padH = PAGE_H * MARGIN
-        val cx = padW
-        val cy = padH
-        val cw = (PAGE_W.toFloat() - padW * 2).coerceAtLeast(1f).toFloat()
-        val ch = (PAGE_H.toFloat() - padH * 2).coerceAtLeast(1f).toFloat()
+        // Templates are drawn inside the [0.05, 0.97] box. Map that box to the full page
+        // so the photos reach the page edges with no extra border, then expand each slot
+        // a little so the gaps between photos are almost invisible.
+        val lo = 0.05f
+        val hi = 0.97f
+        val span = hi - lo
+        val cw = PAGE_W.toFloat()
+        val ch = PAGE_H.toFloat()
+        val expandX = cw * 0.030f
+        val expandY = ch * 0.030f
         return template.slots.map { n ->
-            RectF(cx + n.left * cw, cy + n.top * ch, cx + n.right * cw, cy + n.bottom * ch)
+            val r = RectF(
+                (n.left - lo) / span * cw,
+                (n.top - lo) / span * ch,
+                (n.right - lo) / span * cw,
+                (n.bottom - lo) / span * ch
+            )
+            r.inset(-expandX, -expandY)
+            r.left = r.left.coerceAtLeast(0f)
+            r.top = r.top.coerceAtLeast(0f)
+            r.right = r.right.coerceAtMost(PAGE_W.toFloat())
+            r.bottom = r.bottom.coerceAtMost(PAGE_H.toFloat())
+            r
         }
     }
 
+    /**
+     * Fill the whole slot with the photo, keeping its aspect ratio (center-crop).
+     * This makes every photo the same size as its slot with no leftover white space.
+     */
     private fun drawBitmapCenterInside(canvas: Canvas, bmp: Bitmap, slot: RectF) {
-        val scale = Math.min(slot.width() / bmp.width.toFloat(), slot.height() / bmp.height.toFloat())
+        val scale = Math.max(slot.width() / bmp.width.toFloat(), slot.height() / bmp.height.toFloat())
         val dw = bmp.width * scale
         val dh = bmp.height * scale
         val dx = slot.left + (slot.width() - dw) / 2f
         val dy = slot.top + (slot.height() - dh) / 2f
-        canvas.drawBitmap(bmp, null, android.graphics.RectF(dx, dy, dx + dw, dy + dh), null)
+        canvas.save()
+        canvas.clipRect(slot)
+        canvas.drawBitmap(bmp, null, RectF(dx, dy, dx + dw, dy + dh), null)
+        canvas.restore()
     }
 
 }

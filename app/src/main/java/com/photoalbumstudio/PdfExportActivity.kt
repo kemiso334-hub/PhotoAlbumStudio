@@ -21,9 +21,11 @@ class PdfExportActivity : Activity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_pdf_export)
 
-        findViewById<Button>(R.id.btn_back).setOnClickListener { finish() }
-        tvStatus = findViewById(R.id.tv_status)
-        progress = findViewById(R.id.progress)
+        // btn_back is a TextView in this layout.
+        findViewById<TextView>(R.id.btn_back).setOnClickListener { finish() }
+
+        tvStatus = findViewById(R.id.tv_status) ?: throw RuntimeException("Missing view: tv_status")
+        progress = findViewById(R.id.progress) ?: throw RuntimeException("Missing view: progress")
 
         findViewById<Button>(R.id.btn_choose_location).setOnClickListener {
             val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {

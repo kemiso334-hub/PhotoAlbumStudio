@@ -5,16 +5,32 @@ import kotlin.random.Random
 
 /**
  * Single source of truth for the album: selected images (URIs only, low memory),
- * the derived pages (exactly four images each), and the per-page layout template.
+ * the derived pages, and the per-page layout template.
+ *
+ * Pages hold exactly [photosPerPage] images (the final page may hold fewer when the
+ * selection does not divide evenly). Nothing is duplicated/padded.
  */
 object AlbumStore {
     var selectedUris: MutableList<Uri> = mutableListOf()
         private set
 
+    /** Number of images per page. Default 4. */
+    var photosPerPage: Int = 4
+        set(value) {
+            field = value.coerceAtLeast(1)
+            rebuild()
+        }
+
+    /** When true, every page uses the same template (fixed layout mode). */
+    var fixedLayoutMode: Boolean = false
+
+    /** Template id used for all pages when [fixedLayoutMode] is on (0 = random). */
+    var fixedTemplateId: Int = 0
+
     /** Template id assigned to each page index. Adjacent pages never share a template. */
     var pageTemplates: MutableList<Int> = mutableListOf()
 
-    /** The rendered pages, each a list of exactly four URIs (last page padded by repetition). */
+    /** The rendered pages, each a list of [photosPerPage] URIs (last page may be shorter). */
     var pages: MutableList<List<Uri>> = mutableListOf()
 
     fun setSelection(uris: List<Uri>) {
@@ -55,22 +71,29 @@ object AlbumStore {
         rebuild()
     }
 
-    val selectedCount: Int get() = selectedUris.size
-    val estimatedPages: Int get() = if (selectedUris.isEmpty()) 0 else (selectedUris.size + 3) / 4
+    fun removeFromSelected(index: Int) {
+        removeAt(index)
+    }
 
-    /** Rebuild pages (exactly four images per page) and assign non-repeating adjacent templates. */
+    val selectedCount: Int get() = selectedUris.size
+    val estimatedPages: Int
+        get() {
+            if (selectedUris.isEmpty()) return 0
+            return (selectedUris.size + photosPerPage - 1) / photosPerPage
+        }
+
+    /** Rebuild pages (photosPerPage images each, no padding) and assign templates. */
     private fun rebuild() {
         pages.clear()
         pageTemplates.clear()
         val n = selectedUris.size
         if (n == 0) return
-        val pageCount = (n + 3) / 4
+        val pageCount = estimatedPages
         for (i in 0 until pageCount) {
             val page = mutableListOf<Uri>()
-            for (j in 0 until 4) {
-                val srcIndex = i * 4 + j
-                page.add(selectedUris[if (srcIndex < n) srcIndex else n - 1])
-            }
+            val start = i * photosPerPage
+            val end = minOf(start + photosPerPage, n)
+            for (j in start until end) page.add(selectedUris[j])
             pages.add(page.toList())
         }
         assignTemplates(pageCount)
@@ -82,11 +105,15 @@ object AlbumStore {
         pageTemplates.clear()
         var prev = -1
         for (i in 0 until pageCount) {
-            var cand = Random.nextInt(total)
-            while (cand == prev && total > 1) {
-                cand = Random.nextInt(total)
+            var cand: Int
+            if (fixedLayoutMode && fixedTemplateId != 0) {
+                cand = fixedTemplateId
+            } else {
+                do {
+                    cand = Random.nextInt(total)
+                } while (cand == prev && total > 1)
             }
-            pageTemplates.add(Templates.byId(cand).id)
+            pageTemplates.add(cand)
             prev = cand
         }
     }
@@ -99,13 +126,36 @@ object AlbumStore {
         pageTemplates.clear()
         var prev = -1
         for (i in 0 until n) {
-            var cand = Random.nextInt(total)
-            while (cand == prev && total > 1) {
-                cand = Random.nextInt(total)
+            val cand: Int
+            if (fixedLayoutMode && fixedTemplateId != 0) {
+                pageTemplates.add(fixedTemplateId)
+                continue
             }
-            pageTemplates.add(Templates.byId(cand).id)
+            do {
+                cand = Random.nextInt(total)
+            } while (cand == prev && total > 1)
+            pageTemplates.add(cand)
             prev = cand
         }
+    }
+
+    /** Set the layout for all pages (fixed layout mode). */
+    fun setFixedLayout(templateId: Int) {
+        fixedLayoutMode = true
+        fixedTemplateId = templateId
+        assignTemplates(pageTemplates.size)
+    }
+
+    /** Clear fixed layout mode; restore per-page random assignment. */
+    fun clearFixedLayout() {
+        fixedLayoutMode = false
+        fixedTemplateId = 0
+        assignTemplates(pageTemplates.size)
+    }
+
+    /** Apply the current (fixed or per-page) layout to every page. */
+    fun applyLayouts() {
+        assignTemplates(pageTemplates.size)
     }
 
     fun templateForPage(pageIndex: Int): PageTemplate =
