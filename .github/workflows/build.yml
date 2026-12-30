@@ -64,5 +64,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: PhotoAlbumStudio-release-apk
-          path: app/build/**/PhotoAlbumStudio-release.apk
+          path: app/build/outputs/apk/release/app-release.apk
           retention-days: 30
