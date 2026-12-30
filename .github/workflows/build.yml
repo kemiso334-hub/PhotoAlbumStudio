@@ -50,7 +50,6 @@ jobs:
 
       - name: Build Release APK
         env:
-          PHOTO_ALBUM_RELEASE_KEYSTORE: "$HOME/.android/release-keys/photoalbum/photoalbum-release.jks"
           PHOTO_ALBUM_RELEASE_STORE_PASSWORD: photoalbum
           PHOTO_ALBUM_RELEASE_KEY_ALIAS: photoalbum-release
           PHOTO_ALBUM_RELEASE_KEY_PASSWORD: photoalbum
