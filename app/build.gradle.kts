@@ -7,12 +7,12 @@ plugins {
 
 android {
     namespace = "com.photoalbumstudio"
-    compileSdk = 36
+    compileSdk = 34
 
     defaultConfig {
         applicationId = "com.photoalbumstudio"
         minSdk = 29
-        targetSdk = 36
+        targetSdk = 34
         versionCode = 5
         versionName = "1.4"
     }

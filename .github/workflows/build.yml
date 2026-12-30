@@ -21,7 +21,12 @@ jobs:
           distribution: temurin
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        run: |
+          export ANDROID_HOME=/usr/local/lib/android/sdk
+          echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> $GITHUB_PATH
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses >/dev/null 2>&1 || true
+          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-34" "build-tools;34.0.0" 2>&1 | tail -5
 
       - name: Install Gradle 8.7
         run: |
@@ -32,7 +37,6 @@ jobs:
 
       - name: Write local.properties (Android SDK location)
         run: |
-          mkdir -p "$RUNNER_TEMP/gradle-home"
           printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
 
       - name: Generate release signing keystore
