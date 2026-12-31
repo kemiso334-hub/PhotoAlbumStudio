@@ -101,16 +101,7 @@ object AlbumStore {
             val end = minOf(start + photosPerPage, n)
             for (j in start until end) page.add(selectedUris[j])
             pages.add(page.toList())
-            val transforms = MutableList(page.size) { idx ->
-                val cols = 2
-                val rows = if (page.size <= 2) 1 else 2
-                val c = idx % cols
-                val r = idx / cols
-                val w = 1f / cols
-                val h = 1f / rows
-                PhotoTransform(c * w, r * h, (c + 1) * w, (r + 1) * h)
-            }
-            pageTransforms.add(transforms)
+            pageTransforms.add(MutableList(page.size) { PhotoTransform() })
         }
         assignTemplates(pageCount)
     }
