@@ -34,6 +34,11 @@
     <string name="msg_layout_applied">تم تطبيق التخطيط على الصفحة</string>
     <string name="msg_layouts_shuffled">تم خلط التخطيطات عبر الألبوم</string>
 
+    <string name="flip_horizontal">قلب أفقي</string>
+    <string name="flip_vertical">قلب عمودي</string>
+    <string name="msg_flip_h">تم قلب الصورة أفقيًا</string>
+    <string name="msg_flip_v">تم قلب الصورة عموديًا</string>
+
     <string name="ok">موافق</string>
     <string name="cancel">إلغاء</string>
     <string name="save">حفظ</string>

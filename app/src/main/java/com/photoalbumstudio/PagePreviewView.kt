@@ -3,18 +3,21 @@ package com.photoalbumstudio
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
 import android.net.Uri
 import android.util.AttributeSet
+import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import android.view.View
 import android.widget.Toast
 
 /**
- * Fixed 2x2 grid page preview (A4): exactly four photos per page, two on top and
- * two on bottom. Each photo space is half the page (10.5 x 14.85 cm for A4).
- * There is a visible gap between adjacent photos and zero margin from page edges.
- * Each photo is fit-inside its space (full photo visible, aspect ratio preserved).
+ * Fixed 2x2 grid page preview (A4): four photos per page, two on top and two on
+ * bottom. Each photo space is half the page (10.5 x 14.85 cm) with a gap between
+ * photos and zero margin from page edges. Each photo is fit-inside its slot (full
+ * photo visible, aspect preserved), then the user can pan, zoom and flip it.
  */
 class PagePreviewView @JvmOverloads constructor(
     context: Context,
@@ -32,36 +35,74 @@ class PagePreviewView @JvmOverloads constructor(
         style = Paint.Style.STROKE
         strokeWidth = 1f
     }
-    // Gap between adjacent photos (in density-independent pixels, converted at draw time).
+
     private val gapDp = 8f
 
     var uris: List<Uri> = emptyList()
 
+    var transforms: MutableList<PhotoTransform> = mutableListOf()
+    var onTransformChanged: ((Int, PhotoTransform) -> Unit)? = null
+
     private val bitmaps = mutableListOf<Bitmap?>()
     private val slotRects = mutableListOf<RectF>()
-    // Normalized 2x2 slots (0..1) with gap between photos, zero margin at page edges.
-    private val normalizedSlots = listOf(
-        RectF(0f, 0f, 0.5f, 0.5f),
-        RectF(0.5f, 0f, 1f, 0.5f),
-        RectF(0f, 0.5f, 0.5f, 1f),
-        RectF(0.5f, 0.5f, 1f, 1f)
-    )
     private val pageRect = RectF()
     private var pageW = 0f
     private var pageH = 0f
 
-    private var decoded = false
+    private var activeSlot = -1
+    private var lastX = 0f
+    private var lastY = 0f
 
-    fun setPage(uris: List<Uri>) {
-        this.uris = uris.take(4) // exactly four photos per page
+    private val scaleDetector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+        override fun onScale(detector: ScaleGestureDetector): Boolean {
+            val i = activeSlot
+            if (i in transforms.indices) {
+                val t = transforms[i]
+                val newScale = (t.scale * detector.scaleFactor).coerceIn(0.25f, 6f)
+                transforms[i] = t.copy(scale = newScale)
+                invalidate()
+                onTransformChanged?.invoke(i, transforms[i])
+            }
+            return true
+        }
+    })
+
+    fun setPage(uris: List<Uri>, transforms: List<PhotoTransform>? = null) {
+        this.uris = uris.take(4)
+        this.transforms = (transforms?.toMutableList() ?: MutableList(this.uris.size) { PhotoTransform() })
+        while (this.transforms.size < this.uris.size) this.transforms.add(PhotoTransform())
         recycleBitmaps()
         bitmaps.clear()
         slotRects.clear()
-        (0 until 4).forEach { bitmaps.add(null); slotRects.add(RectF()) }
+        (0 until this.uris.size).forEach { bitmaps.add(null); slotRects.add(RectF()) }
         decoded = false
         requestLayout()
         invalidate()
     }
+
+    /** Flip the last-touched photo horizontally; if none touched, flip all photos. */
+    fun flipHorizontal(index: Int = -1) {
+        val targets = if (index >= 0 && index in transforms.indices) listOf(index) else transforms.indices.toList()
+        for (i in targets) {
+            val t = transforms[i]
+            transforms[i] = t.copy(flipH = !t.flipH)
+            onTransformChanged?.invoke(i, transforms[i])
+        }
+        invalidate()
+    }
+
+    /** Flip the last-touched photo vertically; if none touched, flip all photos. */
+    fun flipVertical(index: Int = -1) {
+        val targets = if (index >= 0 && index in transforms.indices) listOf(index) else transforms.indices.toList()
+        for (i in targets) {
+            val t = transforms[i]
+            transforms[i] = t.copy(flipV = !t.flipV)
+            onTransformChanged?.invoke(i, transforms[i])
+        }
+        invalidate()
+    }
+
+    private var decoded = false
 
     private fun recycleBitmaps() {
         bitmaps.forEach { if (it != null) it.recycle() }
@@ -73,12 +114,10 @@ class PagePreviewView @JvmOverloads constructor(
         pageH = measuredHeight.toFloat()
         pageRect.set(0f, 0f, pageW, pageH)
 
-        // Fixed 2x2: each photo space is half page (10.5 x 14.85 cm for A4).
-        // Gap between adjacent photos; zero margin from page edges.
         val gapPx = gapDp * context.resources.displayMetrics.density
+        val g2 = gapPx / 2f
         val halfW = pageW / 2f
         val halfH = pageH / 2f
-        val g2 = gapPx / 2f
         val layout = arrayOf(
             RectF(0f, 0f, halfW - g2, halfH - g2),
             RectF(halfW + g2, 0f, pageW, halfH - g2),
@@ -112,26 +151,74 @@ class PagePreviewView @JvmOverloads constructor(
         canvas.drawRoundRect(pageRect, 8f, 8f, shadowPaint)
         canvas.drawRoundRect(pageRect, 8f, 8f, borderPaint)
 
-        for (i in slotRects.indices) {
-            val slot = slotRects[i]
+        for (i in uris.indices) {
+            val slot = if (i < slotRects.size) slotRects[i] else null
             val bmp = if (i < bitmaps.size) bitmaps.getOrNull(i) else null
-            if (bmp != null) {
-                drawPhotoFitInside(canvas, bmp, slot)
+            val t = if (i < transforms.size) transforms[i] else PhotoTransform()
+            if (slot != null && bmp != null) {
+                drawPhoto(canvas, bmp, slot, t)
             }
         }
     }
 
-    /** Fit the full photo inside its space, preserving aspect ratio (no crop). */
-    private fun drawPhotoFitInside(canvas: Canvas, bmp: Bitmap, slot: RectF) {
-        val scale = Math.min(slot.width() / bmp.width.toFloat(), slot.height() / bmp.height.toFloat())
+    /** Draw photo fit-inside the slot, then apply scale + pan + flip. */
+    private fun drawPhoto(canvas: Canvas, bmp: Bitmap, slot: RectF, t: PhotoTransform) {
+        val baseScale = Math.min(slot.width() / bmp.width.toFloat(), slot.height() / bmp.height.toFloat())
+        val scale = baseScale * t.scale
         val dw = bmp.width * scale
         val dh = bmp.height * scale
-        val dx = slot.left + (slot.width() - dw) / 2f
-        val dy = slot.top + (slot.height() - dh) / 2f
+        val cx = slot.left + slot.width() / 2f + t.dx
+        val cy = slot.top + slot.height() / 2f + t.dy
+        val dx = cx - dw / 2f
+        val dy = cy - dh / 2f
+
+        val matrix = Matrix()
+        matrix.setScale(if (t.flipH) -scale else scale, if (t.flipV) -scale else scale)
+        matrix.preTranslate(-bmp.width / 2f, -bmp.height / 2f)
+        matrix.postTranslate(dw / 2f, dh / 2f)
+        matrix.postTranslate(dx, dy)
+
         canvas.save()
         canvas.clipRect(slot)
-        canvas.drawBitmap(bmp, null, RectF(dx, dy, dx + dw, dy + dh), null)
+        canvas.drawBitmap(bmp, matrix, null)
         canvas.restore()
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        scaleDetector.onTouchEvent(event)
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                activeSlot = slotIndexAt(event.x, event.y)
+                lastX = event.x
+                lastY = event.y
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (activeSlot in transforms.indices && !scaleDetector.isInProgress) {
+                    val t = transforms[activeSlot]
+                    val slot = slotRects[activeSlot]
+                    val dx = event.x - lastX
+                    val dy = event.y - lastY
+                    val newDx = (t.dx + dx).coerceIn(-slot.width() / 2f, slot.width() / 2f)
+                    val newDy = (t.dy + dy).coerceIn(-slot.height() / 2f, slot.height() / 2f)
+                    transforms[activeSlot] = t.copy(dx = newDx, dy = newDy)
+                    lastX = event.x
+                    lastY = event.y
+                    invalidate()
+                    onTransformChanged?.invoke(activeSlot, transforms[activeSlot])
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                activeSlot = -1
+            }
+        }
+        return true
+    }
+
+    private fun slotIndexAt(x: Float, y: Float): Int {
+        for (i in slotRects.indices.reversed()) {
+            if (slotRects[i].contains(x, y)) return i
+        }
+        return -1
     }
 
     override fun onDetachedFromWindow() {
@@ -140,3 +227,11 @@ class PagePreviewView @JvmOverloads constructor(
         bitmaps.clear()
     }
 }
+
+data class PhotoTransform(
+    val scale: Float = 1f,
+    val dx: Float = 0f,
+    val dy: Float = 0f,
+    val flipH: Boolean = false,
+    val flipV: Boolean = false
+)
