@@ -49,14 +49,15 @@ class PreviewActivity : Activity() {
         }
 
         findViewById<Button>(R.id.btn_save_page).setOnClickListener {
-            // transforms are persisted immediately via onTransformChanged; explicit save confirms.
             val p = pageIndex
-            val transforms = AlbumStore.pageTransforms.getOrElse(p) { emptyList<PhotoTransform>() }
-            // ensure list size matches current page images
-            val tforms = AlbumStore.pageTransforms.getOrElse(p) { null }
-            if (tforms != null && tforms.size < AlbumStore.pages[p].size) {
-                while (tforms.size < AlbumStore.pages[p].size) tforms.add(PhotoTransform())
-            }
+            val pageTransforms = AlbumStore.pageTransforms
+            while (pageTransforms.size <= p) pageTransforms.add(mutableListOf())
+            val pageTforms = pageTransforms[p]
+            while (pageTforms.size < AlbumStore.pages[p].size) pageTforms.add(PhotoTransform())
+            // persist current view transforms explicitly
+            val current = pageView.transforms
+            pageTforms.clear()
+            pageTforms.addAll(current)
             showToast(getString(R.string.msg_page_saved))
         }
 
@@ -95,8 +96,12 @@ class PreviewActivity : Activity() {
             return
         }
         pageIndex = index.coerceIn(0, AlbumStore.pages.size - 1)
-        val transforms = AlbumStore.pageTransforms.getOrElse(pageIndex) { emptyList() }
-        pageView.setPage(AlbumStore.pages[pageIndex], transforms)
+        // ensure a transform list exists for this page, sized to its images
+        val pageTransforms = AlbumStore.pageTransforms
+        while (pageTransforms.size <= pageIndex) pageTransforms.add(mutableListOf())
+        val pageTforms = pageTransforms[pageIndex]
+        while (pageTforms.size < AlbumStore.pages[pageIndex].size) pageTforms.add(PhotoTransform())
+        pageView.setPage(AlbumStore.pages[pageIndex], pageTforms)
         tvPageInfo.text = getString(R.string.page_of, pageIndex + 1, AlbumStore.pages.size)
     }
 
