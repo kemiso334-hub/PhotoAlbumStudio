@@ -62,7 +62,7 @@ class PreviewActivity : Activity() {
             return
         }
         pageIndex = index.coerceIn(0, AlbumStore.pages.size - 1)
-        pageView.setPage(AlbumStore.pages[pageIndex], AlbumStore.templateForPage(pageIndex))
+        pageView.setPage(AlbumStore.pages[pageIndex])
         tvPageInfo.text = getString(R.string.page_of, pageIndex + 1, AlbumStore.pages.size)
     }
 

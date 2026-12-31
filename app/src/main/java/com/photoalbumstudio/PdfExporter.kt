@@ -88,21 +88,15 @@ object PdfExporter {
     }
 
     private fun computeSlots(template: PageTemplate): List<RectF> {
-        // Map the template box to the FULL page with no margins/gaps:
-        // slots touch page edges and each other (zero spacing).
-        val lo = 0f
-        val hi = 1f
-        val span = hi - lo
+        // Fixed 2x2 grid with small gaps, filling the A4 page.
         val cw = PAGE_W.toFloat()
         val ch = PAGE_H.toFloat()
-        return template.slots.map { n ->
-            RectF(
-                (n.left - lo) / span * cw,
-                (n.top - lo) / span * ch,
-                (n.right - lo) / span * cw,
-                (n.bottom - lo) / span * ch
-            )
-        }
+        return listOf(
+            RectF(0f, 0f, cw * 0.485f, ch * 0.485f),
+            RectF(cw * 0.515f, 0f, cw, ch * 0.485f),
+            RectF(0f, ch * 0.515f, cw * 0.485f, ch),
+            RectF(cw * 0.515f, ch * 0.515f, cw, ch)
+        )
     }
 
     /**

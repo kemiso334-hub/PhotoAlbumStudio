@@ -11,10 +11,9 @@ import android.view.View
 import android.widget.Toast
 
 /**
- * Fixed 2x2 grid page preview (A4): four equal photos fill the page completely,
- * two on top and two on bottom. Each photo slot is 10.5 x 14.85 cm (half page)
- * with zero gaps between photos and zero margins from page edges. Photos are
- * fit-inside their slot (full photo visible, aspect ratio preserved).
+ * Fixed 2x2 grid page preview (A4): four photos, two on top and two on bottom,
+ * each occupying 10.5 x 14.85 cm (half page), with small gaps between photos.
+ * Photos are fit-inside their slot (full photo visible, aspect ratio preserved).
  */
 class PagePreviewView @JvmOverloads constructor(
     context: Context,
@@ -33,8 +32,15 @@ class PagePreviewView @JvmOverloads constructor(
         strokeWidth = 1f
     }
 
+    // Fixed 2x2 grid slots with small gaps between photos (no gaps at page edges).
+    private val slots = listOf(
+        RectF(0f, 0f, 0.485f, 0.485f),
+        RectF(0.515f, 0f, 1f, 0.485f),
+        RectF(0f, 0.515f, 0.485f, 1f),
+        RectF(0.515f, 0.515f, 1f, 1f)
+    )
+
     var uris: List<Uri> = emptyList()
-    var template: PageTemplate = Templates.byId(101)
 
     private val bitmaps = mutableListOf<Bitmap?>()
     private val slotRects = mutableListOf<RectF>()
@@ -44,13 +50,12 @@ class PagePreviewView @JvmOverloads constructor(
 
     private var decoded = false
 
-    fun setPage(uris: List<Uri>, template: PageTemplate) {
+    fun setPage(uris: List<Uri>) {
         this.uris = uris
-        this.template = template
         recycleBitmaps()
         bitmaps.clear()
         slotRects.clear()
-        (0 until template.slots.size).forEach { bitmaps.add(null); slotRects.add(RectF()) }
+        slots.forEach { bitmaps.add(null); slotRects.add(RectF()) }
         decoded = false
         requestLayout()
         invalidate()
@@ -66,16 +71,9 @@ class PagePreviewView @JvmOverloads constructor(
         pageH = measuredHeight.toFloat()
         pageRect.set(0f, 0f, pageW, pageH)
 
-        // Slots map the full page area with zero margins/gaps (2x2 = 10.5 x 14.85 cm each).
-        val slots = template.slots
         for (i in slots.indices) {
             val s = slots[i]
-            slotRects[i].set(
-                s.left * pageW,
-                s.top * pageH,
-                s.right * pageW,
-                s.bottom * pageH
-            )
+            slotRects[i].set(s.left * pageW, s.top * pageH, s.right * pageW, s.bottom * pageH)
         }
         if (!decoded) decodeBitmaps()
     }
@@ -101,7 +99,6 @@ class PagePreviewView @JvmOverloads constructor(
         canvas.drawRoundRect(pageRect, 8f, 8f, shadowPaint)
         canvas.drawRoundRect(pageRect, 8f, 8f, borderPaint)
 
-        val slots = template.slots
         for (i in slots.indices) {
             val slot = slotRects[i]
             val bmp = if (i < bitmaps.size) bitmaps.getOrNull(i) else null
@@ -111,7 +108,6 @@ class PagePreviewView @JvmOverloads constructor(
         }
     }
 
-    /** Fit the full photo inside its slot, preserving aspect ratio (no crop). */
     private fun drawPhotoFitInside(canvas: Canvas, bmp: Bitmap, slot: RectF) {
         val scale = Math.min(slot.width() / bmp.width.toFloat(), slot.height() / bmp.height.toFloat())
         val dw = bmp.width * scale
