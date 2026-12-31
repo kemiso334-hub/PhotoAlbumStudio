@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.PointF
 import android.graphics.RectF
 import android.net.Uri
 import android.util.AttributeSet
@@ -12,12 +13,18 @@ import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
 import android.widget.Toast
+import kotlin.math.hypot
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
  * Fixed 2x2 grid page preview (A4): four photos per page, two on top and two on
- * bottom. Each photo space is half the page (10.5 x 14.85 cm) with a gap between
- * photos and zero margin from page edges. Each photo is fit-inside its slot (full
- * photo visible, aspect preserved), then the user can pan, zoom and flip it.
+ * bottom. Each photo space is half the page (10.5 x 14.85 cm for A4) with a small
+ * gap between photos and zero margin from page edges.
+ *
+ * Per-photo manual editing: drag to pan inside its space, pinch to zoom,
+ * corner resize handles, flip horizontal/vertical, rotate left/right 90°.
+ * Aspect ratio is preserved (fit-inside). Tap a photo to select it (handles shown).
  */
 class PagePreviewView @JvmOverloads constructor(
     context: Context,
@@ -35,11 +42,18 @@ class PagePreviewView @JvmOverloads constructor(
         style = Paint.Style.STROKE
         strokeWidth = 1f
     }
+    private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFFFFFFF.toInt()
+        style = Paint.Style.FILL
+    }
+    private val handleStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFF0B6E6E.toInt()
+        style = Paint.Style.STROKE
+        strokeWidth = 3f
+    }
 
     private val gapDp = 4f
-
-    /** Slot currently selected by the user (last touched). */
-    private var selectedSlot = -1
+    private val handleRadius = 16f
 
     var uris: List<Uri> = emptyList()
 
@@ -53,13 +67,15 @@ class PagePreviewView @JvmOverloads constructor(
     private var pageH = 0f
 
     private var activeSlot = -1
+    private var activeHandle = -1  // -1 none, 0=TL 1=TR 2=BL 3=BR
+    private var selectedSlot = 0
     private var lastX = 0f
     private var lastY = 0f
 
     private val scaleDetector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
         override fun onScale(detector: ScaleGestureDetector): Boolean {
             val i = activeSlot
-            if (i in transforms.indices) {
+            if (i in transforms.indices && activeHandle < 0) {
                 val t = transforms[i]
                 val newScale = (t.scale * detector.scaleFactor).coerceIn(0.25f, 6f)
                 transforms[i] = t.copy(scale = newScale)
@@ -74,6 +90,8 @@ class PagePreviewView @JvmOverloads constructor(
         this.uris = uris.take(4)
         this.transforms = (transforms?.toMutableList() ?: MutableList(this.uris.size) { PhotoTransform() })
         while (this.transforms.size < this.uris.size) this.transforms.add(PhotoTransform())
+        selectedSlot = if (this.uris.isEmpty()) -1 else 0
+        activeHandle = -1
         recycleBitmaps()
         bitmaps.clear()
         slotRects.clear()
@@ -83,9 +101,8 @@ class PagePreviewView @JvmOverloads constructor(
         invalidate()
     }
 
-    /** Flip the selected photo horizontally; if none selected, flip all. */
     fun flipHorizontal(index: Int = -1) {
-        val target = if (index >= 0) index else selectedSlot
+        val target = if (index >= 0 && index in transforms.indices) index else selectedSlot
         val targets = if (target >= 0 && target in transforms.indices) listOf(target) else transforms.indices.toList()
         for (i in targets) {
             val t = transforms[i]
@@ -95,13 +112,34 @@ class PagePreviewView @JvmOverloads constructor(
         invalidate()
     }
 
-    /** Flip the selected photo vertically; if none selected, flip all. */
     fun flipVertical(index: Int = -1) {
-        val target = if (index >= 0) index else selectedSlot
+        val target = if (index >= 0 && index in transforms.indices) index else selectedSlot
         val targets = if (target >= 0 && target in transforms.indices) listOf(target) else transforms.indices.toList()
         for (i in targets) {
             val t = transforms[i]
             transforms[i] = t.copy(flipV = !t.flipV)
+            onTransformChanged?.invoke(i, transforms[i])
+        }
+        invalidate()
+    }
+
+    fun rotateLeft(index: Int = -1) {
+        val target = if (index >= 0 && index in transforms.indices) index else selectedSlot
+        val targets = if (target >= 0 && target in transforms.indices) listOf(target) else transforms.indices.toList()
+        for (i in targets) {
+            val t = transforms[i]
+            transforms[i] = t.copy(rotation = t.rotation - 90f)
+            onTransformChanged?.invoke(i, transforms[i])
+        }
+        invalidate()
+    }
+
+    fun rotateRight(index: Int = -1) {
+        val target = if (index >= 0 && index in transforms.indices) index else selectedSlot
+        val targets = if (target >= 0 && target in transforms.indices) listOf(target) else transforms.indices.toList()
+        for (i in targets) {
+            val t = transforms[i]
+            transforms[i] = t.copy(rotation = t.rotation + 90f)
             onTransformChanged?.invoke(i, transforms[i])
         }
         invalidate()
@@ -162,11 +200,11 @@ class PagePreviewView @JvmOverloads constructor(
             val t = if (i < transforms.size) transforms[i] else PhotoTransform()
             if (slot != null && bmp != null) {
                 drawPhoto(canvas, bmp, slot, t)
+                if (i == selectedSlot) drawResizeHandles(canvas, bmp, slot, t)
             }
         }
     }
 
-    /** Draw photo fit-inside the slot, then apply scale + pan + flip + rotation. */
     private fun drawPhoto(canvas: Canvas, bmp: Bitmap, slot: RectF, t: PhotoTransform) {
         val baseScale = Math.min(slot.width() / bmp.width.toFloat(), slot.height() / bmp.height.toFloat())
         val scale = baseScale * t.scale
@@ -183,26 +221,26 @@ class PagePreviewView @JvmOverloads constructor(
         canvas.restore()
     }
 
-    fun rotateLeft(index: Int = -1) {
-        val target = if (index >= 0 && index in transforms.indices) index else selectedSlot
-        val targets = if (target >= 0 && target in transforms.indices) listOf(target) else transforms.indices.toList()
-        for (i in targets) {
-            val t = transforms[i]
-            transforms[i] = t.copy(rotation = t.rotation - 90f)
-            onTransformChanged?.invoke(i, transforms[i])
+    private fun drawResizeHandles(canvas: Canvas, bmp: Bitmap, slot: RectF, t: PhotoTransform) {
+        val baseScale = Math.min(slot.width() / bmp.width.toFloat(), slot.height() / bmp.height.toFloat())
+        val scale = baseScale * t.scale
+        val cx = slot.left + slot.width() / 2f + t.dx
+        val cy = slot.top + slot.height() / 2f + t.dy
+        val halfW = bmp.width * scale / 2f
+        val halfH = bmp.height * scale / 2f
+        val rad = Math.toRadians(t.rotation.toDouble())
+        val cos = cos(rad).toFloat()
+        val sin = sin(rad).toFloat()
+        val corners = arrayOf(
+            Pair(-halfW, -halfH), Pair(halfW, -halfH),
+            Pair(-halfW, halfH), Pair(halfW, halfH)
+        )
+        for ((cxOff, cyOff) in corners) {
+            val x = cx + cos * cxOff - sin * cyOff
+            val y = cy + sin * cxOff + cos * cyOff
+            canvas.drawCircle(x, y, handleRadius, handlePaint)
+            canvas.drawCircle(x, y, handleRadius, handleStroke)
         }
-        invalidate()
-    }
-
-    fun rotateRight(index: Int = -1) {
-        val target = if (index >= 0 && index in transforms.indices) index else selectedSlot
-        val targets = if (target >= 0 && target in transforms.indices) listOf(target) else transforms.indices.toList()
-        for (i in targets) {
-            val t = transforms[i]
-            transforms[i] = t.copy(rotation = t.rotation + 90f)
-            onTransformChanged?.invoke(i, transforms[i])
-        }
-        invalidate()
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -210,12 +248,22 @@ class PagePreviewView @JvmOverloads constructor(
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 activeSlot = slotIndexAt(event.x, event.y)
-                selectedSlot = activeSlot
+                selectedSlot = if (activeSlot >= 0) activeSlot else selectedSlot
+                val handle = if (activeSlot >= 0) handleIndexAt(activeSlot, event.x, event.y) else -1
+                if (handle >= 0) {
+                    activeHandle = handle
+                } else {
+                    activeHandle = -1
+                }
                 lastX = event.x
                 lastY = event.y
             }
             MotionEvent.ACTION_MOVE -> {
-                if (activeSlot in transforms.indices && !scaleDetector.isInProgress) {
+                if (activeHandle >= 0 && activeSlot in transforms.indices) {
+                    resizeFromHandle(activeSlot, activeHandle, event.x, event.y)
+                    invalidate()
+                    onTransformChanged?.invoke(activeSlot, transforms[activeSlot])
+                } else if (activeSlot in transforms.indices && activeHandle < 0 && !scaleDetector.isInProgress) {
                     val t = transforms[activeSlot]
                     val slot = slotRects[activeSlot]
                     val dx = event.x - lastX
@@ -230,6 +278,7 @@ class PagePreviewView @JvmOverloads constructor(
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                activeHandle = -1
                 activeSlot = -1
             }
         }
@@ -241,6 +290,47 @@ class PagePreviewView @JvmOverloads constructor(
             if (slotRects[i].contains(x, y)) return i
         }
         return -1
+    }
+
+    private fun handleIndexAt(i: Int, x: Float, y: Float): Int {
+        val slot = slotRects.getOrNull(i) ?: return -1
+        val bmp = bitmaps.getOrNull(i) ?: return -1
+        val t = transforms.getOrNull(i) ?: return -1
+        val baseScale = Math.min(slot.width() / bmp.width.toFloat(), slot.height() / bmp.height.toFloat())
+        val scale = baseScale * t.scale
+        val cx = slot.left + slot.width() / 2f + t.dx
+        val cy = slot.top + slot.height() / 2f + t.dy
+        val halfW = bmp.width * scale / 2f
+        val halfH = bmp.height * scale / 2f
+        val rad = Math.toRadians(t.rotation.toDouble())
+        val cos = cos(rad).toFloat()
+        val sin = sin(rad).toFloat()
+        val corners = arrayOf(
+            Pair(-halfW, -halfH), Pair(halfW, -halfH),
+            Pair(-halfW, halfH), Pair(halfW, halfH)
+        )
+        for ((idx, pair) in corners.withIndex()) {
+            val (cxOff, cyOff) = pair
+            val px = cx + cos * cxOff - sin * cyOff
+            val py = cy + sin * cxOff + cos * cyOff
+            if (hypot((x - px).toDouble(), (y - py).toDouble()) <= handleRadius) return idx
+        }
+        return -1
+    }
+
+    private fun resizeFromHandle(i: Int, handle: Int, x: Float, y: Float) {
+        val slot = slotRects[i]
+        val bmp = bitmaps.getOrNull(i) ?: return
+        val t = transforms[i]
+        val baseScale = Math.min(slot.width() / bmp.width.toFloat(), slot.height() / bmp.height.toFloat())
+        val cx = slot.left + slot.width() / 2f + t.dx
+        val cy = slot.top + slot.height() / 2f + t.dy
+        val dist = hypot((x - cx).toDouble(), (y - cy).toDouble()).toFloat()
+        val halfW0 = bmp.width * baseScale / 2f
+        val halfH0 = bmp.height * baseScale / 2f
+        val dist0 = hypot(halfW0.toDouble(), halfH0.toDouble()).toFloat()
+        val newScale = (dist / dist0.coerceAtLeast(0.001f)).coerceIn(0.25f, 6f)
+        transforms[i] = t.copy(scale = newScale)
     }
 
     override fun onDetachedFromWindow() {
