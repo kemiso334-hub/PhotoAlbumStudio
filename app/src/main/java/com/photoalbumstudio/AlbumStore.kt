@@ -11,6 +11,8 @@ import kotlin.random.Random
  * selection does not divide evenly). Nothing is duplicated/padded.
  */
 object AlbumStore {
+    const val DEFAULT_TEMPLATE_ID = 101
+
     var selectedUris: MutableList<Uri> = mutableListOf()
         private set
 
@@ -104,7 +106,7 @@ object AlbumStore {
         assignTemplates(pageCount)
     }
 
-    /** Assign templates so no two adjacent pages share the same layout. */
+    /** Assign templates so every page uses the default 4-equal layout (id 101). */
     private fun assignTemplates(pageCount: Int) {
         val total = Templates.count
         pageTemplates.clear()
@@ -114,9 +116,7 @@ object AlbumStore {
             if (fixedLayoutMode && fixedTemplateId != 0) {
                 cand = fixedTemplateId
             } else {
-                do {
-                    cand = Random.nextInt(total)
-                } while (cand == prev && total > 1)
+                cand = DEFAULT_TEMPLATE_ID
             }
             pageTemplates.add(cand)
             prev = cand

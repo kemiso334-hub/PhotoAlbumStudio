@@ -150,7 +150,12 @@ object Templates {
         PageTemplate(602, "كبير يسار + خمسة",
             listOf(s(0.05f, 0.05f, 0.45f, 0.97f), s(0.49f, 0.05f, 0.73f, 0.34f),
                    s(0.77f, 0.05f, 0.97f, 0.34f), s(0.49f, 0.38f, 0.73f, 0.66f),
-                   s(0.77f, 0.38f, 0.97f, 0.66f), s(0.49f, 0.70f, 0.97f, 0.97f)))
+                   s(0.77f, 0.38f, 0.97f, 0.66f), s(0.49f, 0.70f, 0.97f, 0.97f))),
+
+        // ---- 4 photos equal, fill page (DEFAULT) ----
+        PageTemplate(101, "أربعة متساوية تملئ الصفحة",
+            listOf(s(0f, 0f, 0.50f, 0.50f), s(0.50f, 0f, 1f, 0.50f),
+                   s(0f, 0.50f, 0.50f, 1f), s(0.50f, 0.50f, 1f, 1f)))
     )
 
     fun byId(id: Int): PageTemplate = all.firstOrNull { it.id == id } ?: all[0]
