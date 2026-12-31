@@ -166,27 +166,43 @@ class PagePreviewView @JvmOverloads constructor(
         }
     }
 
-    /** Draw photo fit-inside the slot, then apply scale + pan + flip. */
+    /** Draw photo fit-inside the slot, then apply scale + pan + flip + rotation. */
     private fun drawPhoto(canvas: Canvas, bmp: Bitmap, slot: RectF, t: PhotoTransform) {
         val baseScale = Math.min(slot.width() / bmp.width.toFloat(), slot.height() / bmp.height.toFloat())
         val scale = baseScale * t.scale
-        val dw = bmp.width * scale
-        val dh = bmp.height * scale
         val cx = slot.left + slot.width() / 2f + t.dx
         val cy = slot.top + slot.height() / 2f + t.dy
-        val dx = cx - dw / 2f
-        val dy = cy - dh / 2f
-
-        val matrix = Matrix()
-        matrix.setScale(if (t.flipH) -scale else scale, if (t.flipV) -scale else scale)
-        matrix.preTranslate(-bmp.width / 2f, -bmp.height / 2f)
-        matrix.postTranslate(dw / 2f, dh / 2f)
-        matrix.postTranslate(dx, dy)
 
         canvas.save()
         canvas.clipRect(slot)
-        canvas.drawBitmap(bmp, matrix, null)
+        canvas.translate(cx, cy)
+        canvas.rotate(t.rotation)
+        canvas.scale(if (t.flipH) -scale else scale, if (t.flipV) -scale else scale)
+        canvas.translate(-bmp.width / 2f, -bmp.height / 2f)
+        canvas.drawBitmap(bmp, 0f, 0f, null)
         canvas.restore()
+    }
+
+    fun rotateLeft(index: Int = -1) {
+        val target = if (index >= 0 && index in transforms.indices) index else selectedSlot
+        val targets = if (target >= 0 && target in transforms.indices) listOf(target) else transforms.indices.toList()
+        for (i in targets) {
+            val t = transforms[i]
+            transforms[i] = t.copy(rotation = t.rotation - 90f)
+            onTransformChanged?.invoke(i, transforms[i])
+        }
+        invalidate()
+    }
+
+    fun rotateRight(index: Int = -1) {
+        val target = if (index >= 0 && index in transforms.indices) index else selectedSlot
+        val targets = if (target >= 0 && target in transforms.indices) listOf(target) else transforms.indices.toList()
+        for (i in targets) {
+            val t = transforms[i]
+            transforms[i] = t.copy(rotation = t.rotation + 90f)
+            onTransformChanged?.invoke(i, transforms[i])
+        }
+        invalidate()
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -239,5 +255,6 @@ data class PhotoTransform(
     val dx: Float = 0f,
     val dy: Float = 0f,
     val flipH: Boolean = false,
-    val flipV: Boolean = false
+    val flipV: Boolean = false,
+    val rotation: Float = 0f
 )

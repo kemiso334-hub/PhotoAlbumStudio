@@ -39,6 +39,15 @@ class PreviewActivity : Activity() {
             showToast(getString(R.string.msg_flip_v))
         }
 
+        findViewById<Button>(R.id.btn_rotate_left).setOnClickListener {
+            pageView.rotateLeft()
+            showToast(getString(R.string.rotate_left))
+        }
+        findViewById<Button>(R.id.btn_rotate_right).setOnClickListener {
+            pageView.rotateRight()
+            showToast(getString(R.string.rotate_right))
+        }
+
         findViewById<Button>(R.id.btn_prev).setOnClickListener { showPage(pageIndex - 1) }
         findViewById<Button>(R.id.btn_next).setOnClickListener { showPage(pageIndex + 1) }
 
