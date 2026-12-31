@@ -32,9 +32,6 @@ object AlbumStore {
     /** Template id assigned to each page index. Adjacent pages never share a template. */
     var pageTemplates: MutableList<Int> = mutableListOf()
 
-    /** Per-page per-slot photo transforms (scale, pan) for manual editing. */
-    var pageTransforms: MutableList<MutableList<PhotoTransform>> = mutableListOf()
-
     /** The rendered pages, each a list of [photosPerPage] URIs (last page may be shorter). */
     var pages: MutableList<List<Uri>> = mutableListOf()
 
@@ -91,7 +88,6 @@ object AlbumStore {
     private fun rebuild() {
         pages.clear()
         pageTemplates.clear()
-        pageTransforms.clear()
         val n = selectedUris.size
         if (n == 0) return
         val pageCount = estimatedPages
@@ -101,7 +97,6 @@ object AlbumStore {
             val end = minOf(start + photosPerPage, n)
             for (j in start until end) page.add(selectedUris[j])
             pages.add(page.toList())
-            pageTransforms.add(MutableList(page.size) { PhotoTransform() })
         }
         assignTemplates(pageCount)
     }

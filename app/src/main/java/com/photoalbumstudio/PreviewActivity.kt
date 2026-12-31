@@ -25,12 +25,6 @@ class PreviewActivity : Activity() {
         findViewById<TextView>(R.id.btn_back).setOnClickListener { finish() }
 
         pageView = findViewById(R.id.page_preview) ?: throw RuntimeException("Missing view: page_preview")
-        pageView.onTransformChanged = { slot, t ->
-            val transforms = AlbumStore.pageTransforms.getOrElse(pageIndex) { null }
-            if (transforms != null && slot in transforms.indices) {
-                transforms[slot] = t
-            }
-        }
         tvPageInfo = findViewById(R.id.tv_page_count) ?: throw RuntimeException("Missing view: tv_page_count")
 
         findViewById<Button>(R.id.btn_prev).setOnClickListener { showPage(pageIndex - 1) }
@@ -68,8 +62,7 @@ class PreviewActivity : Activity() {
             return
         }
         pageIndex = index.coerceIn(0, AlbumStore.pages.size - 1)
-        val transforms = AlbumStore.pageTransforms.getOrElse(pageIndex) { emptyList() }
-        pageView.setPage(AlbumStore.pages[pageIndex], AlbumStore.templateForPage(pageIndex), transforms)
+        pageView.setPage(AlbumStore.pages[pageIndex], AlbumStore.templateForPage(pageIndex))
         tvPageInfo.text = getString(R.string.page_of, pageIndex + 1, AlbumStore.pages.size)
     }
 
