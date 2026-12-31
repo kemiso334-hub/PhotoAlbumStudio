@@ -11,9 +11,10 @@ import android.view.View
 import android.widget.Toast
 
 /**
- * Fixed 2x2 grid page preview (A4): four photos, two on top and two on bottom,
- * each occupying 10.5 x 14.85 cm (half page), with small gaps between photos.
- * Photos are fit-inside their slot (full photo visible, aspect ratio preserved).
+ * Fixed 2x2 grid page preview (A4): exactly four photos per page, two on top and
+ * two on bottom. Each photo space is half the page (10.5 x 14.85 cm for A4).
+ * There is a visible gap between adjacent photos and zero margin from page edges.
+ * Each photo is fit-inside its space (full photo visible, aspect ratio preserved).
  */
 class PagePreviewView @JvmOverloads constructor(
     context: Context,
@@ -31,19 +32,20 @@ class PagePreviewView @JvmOverloads constructor(
         style = Paint.Style.STROKE
         strokeWidth = 1f
     }
-
-    // Fixed 2x2 grid slots with small gaps between photos (no gaps at page edges).
-    private val slots = listOf(
-        RectF(0f, 0f, 0.485f, 0.485f),
-        RectF(0.515f, 0f, 1f, 0.485f),
-        RectF(0f, 0.515f, 0.485f, 1f),
-        RectF(0.515f, 0.515f, 1f, 1f)
-    )
+    // Gap between adjacent photos (in density-independent pixels, converted at draw time).
+    private val gapDp = 8f
 
     var uris: List<Uri> = emptyList()
 
     private val bitmaps = mutableListOf<Bitmap?>()
     private val slotRects = mutableListOf<RectF>()
+    // Normalized 2x2 slots (0..1) with gap between photos, zero margin at page edges.
+    private val normalizedSlots = listOf(
+        RectF(0f, 0f, 0.5f, 0.5f),
+        RectF(0.5f, 0f, 1f, 0.5f),
+        RectF(0f, 0.5f, 0.5f, 1f),
+        RectF(0.5f, 0.5f, 1f, 1f)
+    )
     private val pageRect = RectF()
     private var pageW = 0f
     private var pageH = 0f
@@ -51,11 +53,11 @@ class PagePreviewView @JvmOverloads constructor(
     private var decoded = false
 
     fun setPage(uris: List<Uri>) {
-        this.uris = uris
+        this.uris = uris.take(4) // exactly four photos per page
         recycleBitmaps()
         bitmaps.clear()
         slotRects.clear()
-        slots.forEach { bitmaps.add(null); slotRects.add(RectF()) }
+        (0 until 4).forEach { bitmaps.add(null); slotRects.add(RectF()) }
         decoded = false
         requestLayout()
         invalidate()
@@ -71,9 +73,20 @@ class PagePreviewView @JvmOverloads constructor(
         pageH = measuredHeight.toFloat()
         pageRect.set(0f, 0f, pageW, pageH)
 
-        for (i in slots.indices) {
-            val s = slots[i]
-            slotRects[i].set(s.left * pageW, s.top * pageH, s.right * pageW, s.bottom * pageH)
+        // Fixed 2x2: each photo space is half page (10.5 x 14.85 cm for A4).
+        // Gap between adjacent photos; zero margin from page edges.
+        val gapPx = gapDp * context.resources.displayMetrics.density
+        val halfW = pageW / 2f
+        val halfH = pageH / 2f
+        val g2 = gapPx / 2f
+        val layout = arrayOf(
+            RectF(0f, 0f, halfW - g2, halfH - g2),
+            RectF(halfW + g2, 0f, pageW, halfH - g2),
+            RectF(0f, halfH + g2, halfW - g2, pageH),
+            RectF(halfW + g2, halfH + g2, pageW, pageH)
+        )
+        for (i in layout.indices) {
+            slotRects[i].set(layout[i])
         }
         if (!decoded) decodeBitmaps()
     }
@@ -99,7 +112,7 @@ class PagePreviewView @JvmOverloads constructor(
         canvas.drawRoundRect(pageRect, 8f, 8f, shadowPaint)
         canvas.drawRoundRect(pageRect, 8f, 8f, borderPaint)
 
-        for (i in slots.indices) {
+        for (i in slotRects.indices) {
             val slot = slotRects[i]
             val bmp = if (i < bitmaps.size) bitmaps.getOrNull(i) else null
             if (bmp != null) {
@@ -108,6 +121,7 @@ class PagePreviewView @JvmOverloads constructor(
         }
     }
 
+    /** Fit the full photo inside its space, preserving aspect ratio (no crop). */
     private fun drawPhotoFitInside(canvas: Canvas, bmp: Bitmap, slot: RectF) {
         val scale = Math.min(slot.width() / bmp.width.toFloat(), slot.height() / bmp.height.toFloat())
         val dw = bmp.width * scale
