@@ -23,7 +23,13 @@ object ShareHelper {
             var out: java.io.FileOutputStream? = null
             try {
                 out = java.io.FileOutputStream(pdfFile)
-                ok = PdfExporter.export(context.contentResolver, pages, templates, out)
+                ok = PdfExporter.export(
+                    context.contentResolver,
+                    pages,
+                    templates,
+                    out,
+                    AlbumStore.pageTransforms
+                )
             } catch (_: Exception) {
                 ok = false
             } finally {

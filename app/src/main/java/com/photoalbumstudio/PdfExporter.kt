@@ -32,6 +32,7 @@ object PdfExporter {
         pages: List<List<Uri>>,
         templates: List<PageTemplate>,
         out: OutputStream,
+        pageTransforms: List<MutableList<PhotoTransform>> = emptyList(),
         onProgress: ((Int, Int) -> Unit)? = null
     ): Boolean {
         val document = PdfDocument()
@@ -48,18 +49,18 @@ object PdfExporter {
                 val uris = pages[i]
                 val template = templates[i]
                 val slots = computeSlots(template)
+                val transforms = pageTransforms.getOrElse(i) { mutableListOf() }
                 for (j in uris.indices) {
                     if (j >= slots.size) break
                     val slot = slots[j]
+                    val reqW = slot.width().toInt().coerceAtLeast(1)
+                    val reqH = slot.height().toInt().coerceAtLeast(1)
                     var bmp: Bitmap? = null
                     try {
-                        bmp = ImageUtil.decodeSampledBitmap(
-                            resolver, uris[j],
-                            slot.width().toInt().coerceAtLeast(1),
-                            slot.height().toInt().coerceAtLeast(1)
-                        )
+                        bmp = ImageUtil.decodeSampledBitmap(resolver, uris[j], reqW, reqH)
                         if (bmp != null && !bmp.isRecycled) {
-                            drawBitmapFitInside(canvas, bmp, slot)
+                            val t = if (j < transforms.size) transforms[j] else PhotoTransform()
+                            drawPhotoTransformed(canvas, bmp, slot, t)
                         }
                     } catch (_: Exception) {
                         // Skip a single bad image but keep building the album.
@@ -99,19 +100,20 @@ object PdfExporter {
         )
     }
 
-    /**
-     * Show the full photo inside its slot, keeping aspect ratio (fit-inside).
-     * No cropping: original resolution is preserved as much as slot size allows.
-     */
-    private fun drawBitmapFitInside(canvas: Canvas, bmp: Bitmap, slot: RectF) {
-        val scale = Math.min(slot.width() / bmp.width.toFloat(), slot.height() / bmp.height.toFloat())
-        val dw = bmp.width * scale
-        val dh = bmp.height * scale
-        val dx = slot.left + (slot.width() - dw) / 2f
-        val dy = slot.top + (slot.height() - dh) / 2f
+    /** Draw photo fit-inside slot with user transform: scale, pan, flip, rotation. */
+    private fun drawPhotoTransformed(canvas: Canvas, bmp: Bitmap, slot: RectF, t: PhotoTransform) {
+        val baseScale = Math.min(slot.width() / bmp.width.toFloat(), slot.height() / bmp.height.toFloat())
+        val scale = baseScale * t.scale
+        val cx = slot.left + slot.width() / 2f + t.dx
+        val cy = slot.top + slot.height() / 2f + t.dy
+
         canvas.save()
         canvas.clipRect(slot)
-        canvas.drawBitmap(bmp, null, RectF(dx, dy, dx + dw, dy + dh), null)
+        canvas.translate(cx, cy)
+        canvas.rotate(t.rotation)
+        canvas.scale(if (t.flipH) -scale else scale, if (t.flipV) -scale else scale)
+        canvas.translate(-bmp.width / 2f, -bmp.height / 2f)
+        canvas.drawBitmap(bmp, 0f, 0f, null)
         canvas.restore()
     }
 

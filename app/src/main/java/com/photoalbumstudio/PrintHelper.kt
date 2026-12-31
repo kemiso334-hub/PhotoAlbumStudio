@@ -16,23 +16,15 @@ import android.print.PrintDocumentAdapter
 import android.print.PrintDocumentInfo
 import android.print.PrintManager
 
-/**
- * Direct printing that mirrors the Android print pipeline: each page is drawn from the
- * ORIGINAL image URIs at print resolution (never from previews), laid out with the same
- * template/positions as the album. No intermediate PDF file is written or recompressed.
- *
- * The print framework itself rasterizes the pages; what matters is that each photo is
- * decoded from its source URI at the print page resolution and center-fit/cropped, so the
- * printed quality is limited only by the source image and paper, not by thumbnail data.
- */
 object PrintHelper {
 
-    private const val RESOLUTION_SCALE = 2f // 2x page pixels of source used per slot
+    private const val RESOLUTION_SCALE = 2f
     private val FILL = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
 
     fun printAlbum(context: Context) {
         val pages = AlbumStore.pages
         val templates = AlbumStore.pageTemplates.map { Templates.byId(it) }
+        val pageTransforms = AlbumStore.pageTransforms
         if (pages.isEmpty()) return
 
         val pm = context.getSystemService(android.print.PrintManager::class.java)
@@ -64,7 +56,7 @@ object PrintHelper {
                 var fos: java.io.FileOutputStream? = null
                 try {
                     fos = java.io.FileOutputStream(destination.fileDescriptor)
-                    ok = renderPages(context.contentResolver, pages, templates, fos)
+                    ok = renderPages(context.contentResolver, pages, templates, pageTransforms, fos)
                 } catch (_: Exception) {
                     ok = false
                 } finally {
@@ -82,6 +74,7 @@ object PrintHelper {
         resolver: android.content.ContentResolver,
         pages: List<List<Uri>>,
         templates: List<PageTemplate>,
+        pageTransforms: List<MutableList<PhotoTransform>>,
         out: java.io.OutputStream
     ): Boolean {
         val document = android.graphics.pdf.PdfDocument()
@@ -96,6 +89,7 @@ object PrintHelper {
                 val uris = pages[i]
                 val template = templates[i]
                 val slots = computeSlots(template)
+                val transforms = pageTransforms.getOrElse(i) { mutableListOf() }
                 for (j in uris.indices) {
                     if (j >= slots.size) break
                     val slot = slots[j]
@@ -104,7 +98,10 @@ object PrintHelper {
                     var bmp: Bitmap? = null
                     try {
                         bmp = ImageUtil.decodeSampledBitmap(resolver, uris[j], reqW, reqH)
-                        if (bmp != null && !bmp.isRecycled) drawCenterInside(canvas, bmp, slot)
+                        if (bmp != null && !bmp.isRecycled) {
+                            val t = if (j < transforms.size) transforms[j] else PhotoTransform()
+                            drawPhotoTransformed(canvas, bmp, slot, t)
+                        }
                     } catch (_: Exception) {
                         // skip bad image, keep the page
                     } finally {
@@ -135,7 +132,6 @@ object PrintHelper {
     private val PAGE_H = (297f * MM_TO_PX).toInt()
 
     private fun computeSlots(template: PageTemplate): List<RectF> {
-        // Fixed 2x2 grid with small gaps, filling the A4 page.
         val cw = PAGE_W.toFloat()
         val ch = PAGE_H.toFloat()
         return listOf(
@@ -146,15 +142,19 @@ object PrintHelper {
         )
     }
 
-    private fun drawCenterInside(canvas: Canvas, bmp: Bitmap, slot: RectF) {
-        val scale = Math.min(slot.width() / bmp.width.toFloat(), slot.height() / bmp.height.toFloat())
-        val dw = bmp.width * scale
-        val dh = bmp.height * scale
-        val dx = slot.left + (slot.width() - dw) / 2f
-        val dy = slot.top + (slot.height() - dh) / 2f
+    private fun drawPhotoTransformed(canvas: Canvas, bmp: Bitmap, slot: RectF, t: PhotoTransform) {
+        val baseScale = Math.min(slot.width() / bmp.width.toFloat(), slot.height() / bmp.height.toFloat())
+        val scale = baseScale * t.scale
+        val cx = slot.left + slot.width() / 2f + t.dx
+        val cy = slot.top + slot.height() / 2f + t.dy
+
         canvas.save()
         canvas.clipRect(slot)
-        canvas.drawBitmap(bmp, null, RectF(dx, dy, dx + dw, dy + dh), null)
+        canvas.translate(cx, cy)
+        canvas.rotate(t.rotation)
+        canvas.scale(if (t.flipH) -scale else scale, if (t.flipV) -scale else scale)
+        canvas.translate(-bmp.width / 2f, -bmp.height / 2f)
+        canvas.drawBitmap(bmp, 0f, 0f, null)
         canvas.restore()
     }
 }

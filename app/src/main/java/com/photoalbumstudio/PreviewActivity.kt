@@ -48,6 +48,18 @@ class PreviewActivity : Activity() {
             showToast(getString(R.string.rotate_right))
         }
 
+        findViewById<Button>(R.id.btn_save_page).setOnClickListener {
+            // transforms are persisted immediately via onTransformChanged; explicit save confirms.
+            val p = pageIndex
+            val transforms = AlbumStore.pageTransforms.getOrElse(p) { emptyList<PhotoTransform>() }
+            // ensure list size matches current page images
+            val tforms = AlbumStore.pageTransforms.getOrElse(p) { null }
+            if (tforms != null && tforms.size < AlbumStore.pages[p].size) {
+                while (tforms.size < AlbumStore.pages[p].size) tforms.add(PhotoTransform())
+            }
+            showToast(getString(R.string.msg_page_saved))
+        }
+
         findViewById<Button>(R.id.btn_prev).setOnClickListener { showPage(pageIndex - 1) }
         findViewById<Button>(R.id.btn_next).setOnClickListener { showPage(pageIndex + 1) }
 
