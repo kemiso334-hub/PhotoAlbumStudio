@@ -36,7 +36,10 @@ class PagePreviewView @JvmOverloads constructor(
         strokeWidth = 1f
     }
 
-    private val gapDp = 8f
+    private val gapDp = 4f
+
+    /** Slot currently selected by the user (last touched). */
+    private var selectedSlot = -1
 
     var uris: List<Uri> = emptyList()
 
@@ -80,9 +83,10 @@ class PagePreviewView @JvmOverloads constructor(
         invalidate()
     }
 
-    /** Flip the last-touched photo horizontally; if none touched, flip all photos. */
+    /** Flip the selected photo horizontally; if none selected, flip all. */
     fun flipHorizontal(index: Int = -1) {
-        val targets = if (index >= 0 && index in transforms.indices) listOf(index) else transforms.indices.toList()
+        val target = if (index >= 0) index else selectedSlot
+        val targets = if (target >= 0 && target in transforms.indices) listOf(target) else transforms.indices.toList()
         for (i in targets) {
             val t = transforms[i]
             transforms[i] = t.copy(flipH = !t.flipH)
@@ -91,9 +95,10 @@ class PagePreviewView @JvmOverloads constructor(
         invalidate()
     }
 
-    /** Flip the last-touched photo vertically; if none touched, flip all photos. */
+    /** Flip the selected photo vertically; if none selected, flip all. */
     fun flipVertical(index: Int = -1) {
-        val targets = if (index >= 0 && index in transforms.indices) listOf(index) else transforms.indices.toList()
+        val target = if (index >= 0) index else selectedSlot
+        val targets = if (target >= 0 && target in transforms.indices) listOf(target) else transforms.indices.toList()
         for (i in targets) {
             val t = transforms[i]
             transforms[i] = t.copy(flipV = !t.flipV)
@@ -189,6 +194,7 @@ class PagePreviewView @JvmOverloads constructor(
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 activeSlot = slotIndexAt(event.x, event.y)
+                selectedSlot = activeSlot
                 lastX = event.x
                 lastY = event.y
             }
