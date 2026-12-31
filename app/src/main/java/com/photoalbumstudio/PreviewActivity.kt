@@ -69,7 +69,7 @@ class PreviewActivity : Activity() {
         }
         pageIndex = index.coerceIn(0, AlbumStore.pages.size - 1)
         val transforms = AlbumStore.pageTransforms.getOrElse(pageIndex) { emptyList() }
-        pageView.setPage(AlbumStore.pages[pageIndex], AlbumStore.templateForPage(pageIndex), transforms)
+        pageView.setPage(AlbumStore.pages[pageIndex], transforms)
         tvPageInfo.text = getString(R.string.page_of, pageIndex + 1, AlbumStore.pages.size)
     }
 

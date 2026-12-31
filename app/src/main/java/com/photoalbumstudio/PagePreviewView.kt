@@ -13,10 +13,10 @@ import android.view.View
 import android.widget.Toast
 
 /**
- * Renders one album page with manual photo arrangement and resizing.
- * - Zero margins: photos reach the page edges (no padding between slots/page).
- * - Full photo visible: each photo is fit-inside its slot (aspect preserved).
- * - Drag to reposition, pinch to zoom within the slot; changes redraw immediately.
+ * Free arrangement preview: photos are NOT confined to slots. Each photo is a
+ * freely movable rectangle on the full page. Drag to move, pinch to resize.
+ * Aspect ratio is preserved (fit-inside). Zero margins/gaps are not enforced
+ * because photos can be placed anywhere the user wants.
  */
 class PagePreviewView @JvmOverloads constructor(
     context: Context,
@@ -34,53 +34,76 @@ class PagePreviewView @JvmOverloads constructor(
         style = Paint.Style.STROKE
         strokeWidth = 1f
     }
-    private val slotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFFFFFFF.toInt()
+    private val photoBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x44FFFFFF.toInt()
         style = Paint.Style.STROKE
         strokeWidth = 2f
     }
 
     var uris: List<Uri> = emptyList()
-    var template: PageTemplate = Templates.byId(1)
 
     var transforms: MutableList<PhotoTransform> = mutableListOf()
     var onTransformChanged: ((Int, PhotoTransform) -> Unit)? = null
 
     private val bitmaps = mutableListOf<Bitmap?>()
-    private val slotRects = mutableListOf<RectF>()
-    private val contentRect = RectF()
+    private val photoRects = mutableListOf<RectF>()
+    private val pageRect = RectF()
     private var pageW = 0f
     private var pageH = 0f
 
-    private var activeSlot = -1
+    private var activePhoto = -1
     private var lastX = 0f
     private var lastY = 0f
+    private var pinchStartScale = 1f
+    private var pinchStartRect: RectF? = null
 
     private val scaleDetector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
         override fun onScale(detector: ScaleGestureDetector): Boolean {
-            val slot = activeSlot
-            if (slot in transforms.indices) {
-                val t = transforms[slot]
-                val newScale = (t.scale * detector.scaleFactor).coerceIn(1f, 4f)
-                transforms[slot] = t.copy(scale = newScale)
+            val i = activePhoto
+            if (i in photoRects.indices) {
+                val r = photoRects[i]
+                val cx = (r.left + r.right) / 2f
+                val cy = (r.top + r.bottom) / 2f
+                val w = r.width() * detector.scaleFactor
+                val h = r.height() * detector.scaleFactor
+                val newR = RectF(cx - w / 2f, cy - h / 2f, cx + w / 2f, cy + h / 2f)
+                // clamp inside page
+                if (newR.left < 0f) newR.offset(-newR.left, 0f)
+                if (newR.top < 0f) newR.offset(0f, -newR.top)
+                if (newR.right > pageW) newR.offset(pageW - newR.right, 0f)
+                if (newR.bottom > pageH) newR.offset(0f, pageH - newR.bottom)
+                photoRects[i] = newR
+                transforms[i] = rectToTransform(newR)
                 invalidate()
-                onTransformChanged?.invoke(slot, transforms[slot])
+                onTransformChanged?.invoke(i, transforms[i])
             }
             return true
         }
     })
 
-    fun setPage(uris: List<Uri>, template: PageTemplate, transforms: List<PhotoTransform>? = null) {
+    fun setPage(uris: List<Uri>, transforms: List<PhotoTransform>? = null) {
         this.uris = uris
-        this.template = template
-        this.transforms = (transforms?.toMutableList() ?: MutableList(template.slots.size) { PhotoTransform() })
+        this.transforms = (transforms?.toMutableList() ?: MutableList(uris.size) { defaultTransformForIndex(it, uris.size) })
+        // ensure size matches
+        while (transforms != null && this.transforms.size < uris.size) this.transforms.add(defaultTransformForIndex(this.transforms.size, uris.size))
         recycleBitmaps()
         bitmaps.clear()
-        slotRects.clear()
-        (0 until template.slots.size).forEach { bitmaps.add(null); slotRects.add(RectF()) }
+        photoRects.clear()
+        (0 until uris.size).forEach { bitmaps.add(null); photoRects.add(RectF()) }
         decoded = false
         requestLayout()
         invalidate()
+    }
+
+    private fun defaultTransformForIndex(i: Int, count: Int): PhotoTransform {
+        // default 2x2 grid, normalized
+        val cols = 2
+        val rows = if (count <= 2) 1 else 2
+        val c = i % cols
+        val r = i / cols
+        val w = 1f / cols
+        val h = 1f / rows
+        return PhotoTransform(c * w, r * h, (c + 1) * w, (r + 1) * h)
     }
 
     private var decoded = false
@@ -91,26 +114,13 @@ class PagePreviewView @JvmOverloads constructor(
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
-        val w = measuredWidth.toFloat()
-        val h = measuredHeight.toFloat()
-        pageW = w
-        pageH = h
+        pageW = measuredWidth.toFloat()
+        pageH = measuredHeight.toFloat()
+        pageRect.set(0f, 0f, pageW, pageH)
 
-        // Zero margins: content area fills the whole view.
-        contentRect.set(0f, 0f, w, h)
-
-        val slots = template.slots
-        val lo = 0.05f
-        val hi = 0.97f
-        val span = hi - lo
-        for (i in slots.indices) {
-            val s = slots[i]
-            slotRects[i].set(
-                (s.left - lo) / span * w,
-                (s.top - lo) / span * h,
-                (s.right - lo) / span * w,
-                (s.bottom - lo) / span * h
-            )
+        for (i in photoRects.indices) {
+            val t = transforms.getOrElse(i) { defaultTransformForIndex(i, transforms.size) }
+            photoRects[i].set(t.l * pageW, t.t * pageH, t.r * pageW, t.b * pageH)
         }
         if (!decoded) decodeBitmaps()
     }
@@ -118,10 +128,10 @@ class PagePreviewView @JvmOverloads constructor(
     private fun decodeBitmaps() {
         decoded = true
         val context = context
-        val reqW = contentRect.width().toInt().coerceAtLeast(1)
-        val reqH = contentRect.height().toInt().coerceAtLeast(1)
+        val reqW = pageW.toInt().coerceAtLeast(1)
+        val reqH = pageH.toInt().coerceAtLeast(1)
         for (i in uris.indices) {
-            if (i >= slotRects.size) break
+            if (i >= photoRects.size) break
             val bmp = ImageUtil.decodeSampledBitmap(context.contentResolver, uris[i], reqW, reqH)
             bitmaps[i] = bmp
             if (bmp == null) {
@@ -132,31 +142,27 @@ class PagePreviewView @JvmOverloads constructor(
     }
 
     override fun onDraw(canvas: Canvas) {
-        canvas.drawRoundRect(contentRect, 8f, 8f, paperPaint)
-        canvas.drawRoundRect(contentRect, 8f, 8f, shadowPaint)
-        canvas.drawRoundRect(contentRect, 8f, 8f, borderPaint)
+        canvas.drawRoundRect(pageRect, 8f, 8f, paperPaint)
+        canvas.drawRoundRect(pageRect, 8f, 8f, shadowPaint)
+        canvas.drawRoundRect(pageRect, 8f, 8f, borderPaint)
 
-        val slots = template.slots
-        for (i in slots.indices) {
-            val slot = slotRects[i]
+        for (i in uris.indices) {
+            val rect = if (i < photoRects.size) photoRects[i] else null
             val bmp = if (i < bitmaps.size) bitmaps.getOrNull(i) else null
-            if (bmp != null) {
-                drawSlot(canvas, bmp, slot, transforms.getOrElse(i) { PhotoTransform() })
+            if (rect != null && bmp != null) {
+                drawPhoto(canvas, bmp, rect)
             }
-            canvas.drawRoundRect(slot, 4f, 4f, slotPaint)
         }
     }
 
-    private fun drawSlot(canvas: Canvas, bmp: Bitmap, slot: RectF, t: PhotoTransform) {
-        // Fit-inside (full photo visible), aspect preserved.
-        val baseScale = Math.min(slot.width() / bmp.width.toFloat(), slot.height() / bmp.height.toFloat())
-        val scale = baseScale * t.scale
+    private fun drawPhoto(canvas: Canvas, bmp: Bitmap, rect: RectF) {
+        val scale = Math.min(rect.width() / bmp.width.toFloat(), rect.height() / bmp.height.toFloat())
         val dw = bmp.width * scale
         val dh = bmp.height * scale
-        val dx = slot.left + (slot.width() - dw) / 2f + t.dx
-        val dy = slot.top + (slot.height() - dh) / 2f + t.dy
+        val dx = rect.left + (rect.width() - dw) / 2f
+        val dy = rect.top + (rect.height() - dh) / 2f
         canvas.save()
-        canvas.clipRect(slot)
+        canvas.clipRect(rect)
         canvas.drawBitmap(bmp, null, RectF(dx, dy, dx + dw, dy + dh), null)
         canvas.restore()
     }
@@ -165,37 +171,47 @@ class PagePreviewView @JvmOverloads constructor(
         scaleDetector.onTouchEvent(event)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                activeSlot = slotIndexAt(event.x, event.y)
+                activePhoto = photoIndexAt(event.x, event.y)
                 lastX = event.x
                 lastY = event.y
             }
             MotionEvent.ACTION_MOVE -> {
-                if (activeSlot in transforms.indices && !scaleDetector.isInProgress) {
-                    val t = transforms[activeSlot]
+                if (activePhoto in photoRects.indices && !scaleDetector.isInProgress) {
+                    val r = photoRects[activePhoto]
                     val dx = event.x - lastX
                     val dy = event.y - lastY
-                    transforms[activeSlot] = t.copy(dx = t.dx + dx, dy = t.dy + dy)
+                    val newR = RectF(r.left + dx, r.top + dy, r.right + dx, r.bottom + dy)
+                    // clamp inside page
+                    if (newR.left < 0f) newR.offset(-newR.left, 0f)
+                    if (newR.top < 0f) newR.offset(0f, -newR.top)
+                    if (newR.right > pageW) newR.offset(pageW - newR.right, 0f)
+                    if (newR.bottom > pageH) newR.offset(0f, pageH - newR.bottom)
+                    photoRects[activePhoto] = newR
+                    transforms[activePhoto] = rectToTransform(newR)
                     lastX = event.x
                     lastY = event.y
                     invalidate()
-                    onTransformChanged?.invoke(activeSlot, transforms[activeSlot])
+                    onTransformChanged?.invoke(activePhoto, transforms[activePhoto])
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                activeSlot = -1
+                activePhoto = -1
             }
         }
         return true
     }
 
-    private fun slotIndexAt(x: Float, y: Float): Int {
-        for (i in slotRects.indices) {
-            if (slotRects[i].contains(x, y)) return i
+    private fun photoIndexAt(x: Float, y: Float): Int {
+        // top-most photo first
+        for (i in photoRects.indices.reversed()) {
+            if (photoRects[i].contains(x, y)) return i
         }
         return -1
     }
 
-    fun slotRect(index: Int): RectF? = if (index in slotRects.indices) slotRects[index] else null
+    private fun rectToTransform(r: RectF): PhotoTransform {
+        return PhotoTransform(r.left / pageW, r.top / pageH, r.right / pageW, r.bottom / pageH)
+    }
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
@@ -204,8 +220,10 @@ class PagePreviewView @JvmOverloads constructor(
     }
 }
 
+/** Free photo placement: normalized rect (left, top, right, bottom) on the page. */
 data class PhotoTransform(
-    val scale: Float = 1f,
-    val dx: Float = 0f,
-    val dy: Float = 0f
+    val l: Float = 0f,
+    val t: Float = 0f,
+    val r: Float = 1f,
+    val b: Float = 1f
 )
