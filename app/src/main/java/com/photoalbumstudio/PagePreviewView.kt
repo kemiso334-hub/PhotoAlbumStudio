@@ -22,9 +22,9 @@ import kotlin.math.sin
  * bottom. Each photo space is half the page (10.5 x 14.85 cm for A4) with a small
  * gap between photos and zero margin from page edges.
  *
- * Per-photo manual editing: drag to pan inside its space, pinch to zoom,
- * corner resize handles, flip horizontal/vertical, rotate left/right 90°.
- * Aspect ratio is preserved (fit-inside). Tap a photo to select it (handles shown).
+ * Per-photo manual editing: drag to pan inside its space, pinch to zoom, 8 resize
+ * handles (4 corners + 4 midpoints), flip horizontal/vertical, rotate left/right.
+ * Aspect ratio is preserved by default. Tap a photo to select it (handles shown).
  */
 class PagePreviewView @JvmOverloads constructor(
     context: Context,
@@ -67,7 +67,7 @@ class PagePreviewView @JvmOverloads constructor(
     private var pageH = 0f
 
     private var activeSlot = -1
-    private var activeHandle = -1  // -1 none, 0=TL 1=TR 2=BL 3=BR
+    private var activeHandle = -1  // -1 none, 0..7 handle index
     private var selectedSlot = 0
     private var lastX = 0f
     private var lastY = 0f
@@ -200,7 +200,7 @@ class PagePreviewView @JvmOverloads constructor(
             val t = if (i < transforms.size) transforms[i] else PhotoTransform()
             if (slot != null && bmp != null) {
                 drawPhoto(canvas, bmp, slot, t)
-                if (i == selectedSlot) drawResizeHandles(canvas, bmp, slot, t)
+                if (selectedSlot == i) drawResizeHandles(canvas, bmp, slot, t)
             }
         }
     }
@@ -221,7 +221,8 @@ class PagePreviewView @JvmOverloads constructor(
         canvas.restore()
     }
 
-    private fun drawResizeHandles(canvas: Canvas, bmp: Bitmap, slot: RectF, t: PhotoTransform) {
+    /** 8 resize handles: 4 corners + 4 midpoints. */
+    private fun handleCenters(slot: RectF, bmp: Bitmap, t: PhotoTransform): Array<PointF> {
         val baseScale = Math.min(slot.width() / bmp.width.toFloat(), slot.height() / bmp.height.toFloat())
         val scale = baseScale * t.scale
         val cx = slot.left + slot.width() / 2f + t.dx
@@ -231,15 +232,24 @@ class PagePreviewView @JvmOverloads constructor(
         val rad = Math.toRadians(t.rotation.toDouble())
         val cos = cos(rad).toFloat()
         val sin = sin(rad).toFloat()
-        val corners = arrayOf(
-            Pair(-halfW, -halfH), Pair(halfW, -halfH),
-            Pair(-halfW, halfH), Pair(halfW, halfH)
+        val local = arrayOf(
+            Pair(-halfW, -halfH), Pair(0f, -halfH), Pair(halfW, -halfH),
+            Pair(halfW, 0f), Pair(halfW, halfH), Pair(0f, halfH),
+            Pair(-halfW, halfH), Pair(-halfW, 0f)
         )
-        for ((cxOff, cyOff) in corners) {
-            val x = cx + cos * cxOff - sin * cyOff
-            val y = cy + sin * cxOff + cos * cyOff
-            canvas.drawCircle(x, y, handleRadius, handlePaint)
-            canvas.drawCircle(x, y, handleRadius, handleStroke)
+        val out = Array(8) { PointF() }
+        for (i in 0..7) {
+            val (lx, ly) = local[i]
+            out[i] = PointF(cx + cos * lx - sin * ly, cy + sin * lx + cos * ly)
+        }
+        return out
+    }
+
+    private fun drawResizeHandles(canvas: Canvas, bmp: Bitmap, slot: RectF, t: PhotoTransform) {
+        val centers = handleCenters(slot, bmp, t)
+        for (p in centers) {
+            canvas.drawCircle(p.x, p.y, handleRadius, handlePaint)
+            canvas.drawCircle(p.x, p.y, handleRadius, handleStroke)
         }
     }
 
@@ -296,24 +306,9 @@ class PagePreviewView @JvmOverloads constructor(
         val slot = slotRects.getOrNull(i) ?: return -1
         val bmp = bitmaps.getOrNull(i) ?: return -1
         val t = transforms.getOrNull(i) ?: return -1
-        val baseScale = Math.min(slot.width() / bmp.width.toFloat(), slot.height() / bmp.height.toFloat())
-        val scale = baseScale * t.scale
-        val cx = slot.left + slot.width() / 2f + t.dx
-        val cy = slot.top + slot.height() / 2f + t.dy
-        val halfW = bmp.width * scale / 2f
-        val halfH = bmp.height * scale / 2f
-        val rad = Math.toRadians(t.rotation.toDouble())
-        val cos = cos(rad).toFloat()
-        val sin = sin(rad).toFloat()
-        val corners = arrayOf(
-            Pair(-halfW, -halfH), Pair(halfW, -halfH),
-            Pair(-halfW, halfH), Pair(halfW, halfH)
-        )
-        for ((idx, pair) in corners.withIndex()) {
-            val (cxOff, cyOff) = pair
-            val px = cx + cos * cxOff - sin * cyOff
-            val py = cy + sin * cxOff + cos * cyOff
-            if (hypot((x - px).toDouble(), (y - py).toDouble()) <= handleRadius) return idx
+        val centers = handleCenters(slot, bmp, t)
+        for (idx in 0..7) {
+            if (hypot((x - centers[idx].x).toDouble(), (y - centers[idx].y).toDouble()) <= handleRadius) return idx
         }
         return -1
     }
@@ -325,11 +320,17 @@ class PagePreviewView @JvmOverloads constructor(
         val baseScale = Math.min(slot.width() / bmp.width.toFloat(), slot.height() / bmp.height.toFloat())
         val cx = slot.left + slot.width() / 2f + t.dx
         val cy = slot.top + slot.height() / 2f + t.dy
-        val dist = hypot((x - cx).toDouble(), (y - cy).toDouble()).toFloat()
-        val halfW0 = bmp.width * baseScale / 2f
-        val halfH0 = bmp.height * baseScale / 2f
-        val dist0 = hypot(halfW0.toDouble(), halfH0.toDouble()).toFloat()
-        val newScale = (dist / dist0.coerceAtLeast(0.001f)).coerceIn(0.25f, 6f)
+        val baseW = bmp.width * baseScale
+        val baseH = bmp.height * baseScale
+        val newW = (kotlin.math.abs(x - cx) * 2).coerceAtLeast(1f)
+        val newH = (kotlin.math.abs(y - cy) * 2).coerceAtLeast(1f)
+        val ratioW = newW / baseW
+        val ratioH = newH / baseH
+        val newScale = when (handle) {
+            0, 2, 3, 6 -> maxOf(ratioW, ratioH)  // corners + left/right edges -> keep aspect via max
+            4, 5 -> ratioH  // top/bottom edges -> height-driven
+            else -> ratioW
+        }.coerceIn(0.25f, 6f)
         transforms[i] = t.copy(scale = newScale)
     }
 
