@@ -3,6 +3,7 @@ package com.photoalbumstudio
 import android.content.ContentResolver
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
@@ -101,7 +102,7 @@ object PdfExporter {
         )
     }
 
-    /** Draw photo fit-inside slot with user transform: scale, pan, flip, rotation, crop. */
+    /** Draw photo with the user's rect transform: crop, rect, flip, rotation. */
     private fun drawPhotoTransformed(canvas: Canvas, bmp: Bitmap, slot: RectF, t: PhotoTransform) {
         val src = RectF(
             bmp.width * t.cropL.coerceIn(0f, 1f),
@@ -110,21 +111,37 @@ object PdfExporter {
             bmp.height * t.cropB.coerceIn(0f, 1f)
         )
         if (src.width() < 1f || src.height() < 1f) return
-        val baseScale = Math.min(slot.width() / src.width(), slot.height() / src.height())
-        val scale = baseScale * t.scale
-        val dw = src.width() * scale
-        val dh = src.height() * scale
-        val cx = slot.left + slot.width() / 2f + t.dx
-        val cy = slot.top + slot.height() / 2f + t.dy
+        val dest = destRectFor(slot, src, t)
+        if (dest.width() < 1f || dest.height() < 1f) return
+        val cx = dest.centerX(); val cy = dest.centerY()
+
+        val m = Matrix()
+        m.setRectToRect(src, dest, Matrix.ScaleToFit.FILL)
+        if (t.rotation != 0f) m.postRotate(t.rotation, cx, cy)
+        if (t.flipH || t.flipV) m.postScale(if (t.flipH) -1f else 1f, if (t.flipV) -1f else 1f, cx, cy)
 
         canvas.save()
         canvas.clipRect(slot)
-        canvas.translate(cx, cy)
-        canvas.rotate(t.rotation)
-        canvas.scale(if (t.flipH) -1f else 1f, if (t.flipV) -1f else 1f)
-        canvas.translate(-dw / 2f, -dh / 2f)
-        canvas.drawBitmap(bmp, Rect(src.left.toInt(), src.top.toInt(), src.right.toInt(), src.bottom.toInt()), RectF(0f, 0f, dw, dh), null)
+        canvas.drawBitmap(bmp, m, null)
         canvas.restore()
+    }
+
+    /** rect-normalized dest; default (0,0,1,1) = fit-inside. */
+    private fun destRectFor(slot: RectF, src: RectF, t: PhotoTransform): RectF {
+        val isDefault = t.l == 0f && t.t == 0f && t.r == 1f && t.b == 1f
+        if (isDefault) {
+            val scale = Math.min(slot.width() / src.width(), slot.height() / src.height())
+            val dw = src.width() * scale
+            val dh = src.height() * scale
+            val cx = slot.centerX(); val cy = slot.centerY()
+            return RectF(cx - dw / 2f, cy - dh / 2f, cx + dw / 2f, cy + dh / 2f)
+        }
+        return RectF(
+            slot.left + t.l * slot.width(),
+            slot.top + t.t * slot.height(),
+            slot.left + t.r * slot.width(),
+            slot.top + t.b * slot.height()
+        )
     }
 
 }
