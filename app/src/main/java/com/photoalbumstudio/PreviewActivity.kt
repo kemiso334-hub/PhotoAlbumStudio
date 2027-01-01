@@ -28,6 +28,20 @@ class PreviewActivity : Activity() {
         pageView = findViewById(R.id.page_preview) ?: throw RuntimeException("Missing view: page_preview")
         tvPageInfo = findViewById(R.id.tv_page_count) ?: throw RuntimeException("Missing view: tv_page_count")
         pageView.onTransformChanged = { slot, t -> AlbumStore.setTransform(pageIndex, slot, t) }
+        pageView.onBeforeEdit = { AlbumStore.checkpoint() }
+        pageView.onGestureEnd = { AlbumStore.save() }
+        pageView.onSwap = { a, b ->
+            AlbumStore.swapSlots(pageIndex, a, b)
+            showPage(pageIndex)
+        }
+        StudioUi.addToolbar(this, listOf(
+            "تراجع" to {
+                if (AlbumStore.undo()) showPage(pageIndex) else showToast("لا يوجد ما يمكن التراجع عنه")
+            },
+            "توزيع تلقائي" to { StudioUi.autoLayout(this) { showPage(pageIndex) } },
+            "تعليق" to { editCaption() },
+            "إعدادات الألبوم" to { StudioUi.settings(this) { showPage(pageIndex) } }
+        ))
         pageIndex = savedInstanceState?.getInt(KEY_PAGE) ?: 0
         findViewById<Button>(R.id.btn_flip_h).setOnClickListener {
             pageView.flipHorizontal()
@@ -106,19 +120,28 @@ class PreviewActivity : Activity() {
     }
 
     private fun showLayoutPicker() {
-        val names = Templates.all.map { "${it.name} (${it.slots.size})" }.toTypedArray()
-        val currentId = AlbumStore.page(pageIndex).template.id
-        val checked = Templates.all.indexOfFirst { it.id == currentId }
-        AlertDialog.Builder(this)
-            .setTitle(getString(R.string.change_layout))
-            .setSingleChoiceItems(names, checked) { dialog, which ->
-                AlbumStore.setTemplateForPage(pageIndex, Templates.all[which].id)
-                showPage(pageIndex)
-                dialog.dismiss()
-                showToast(getString(R.string.msg_layout_applied))
-            }
-            .setPositiveButton(getString(R.string.cancel), null)
-            .show()
+        val page = AlbumStore.page(pageIndex)
+        if (page.isCover) {
+            showToast("الغلاف له تخطيط ثابت")
+            return
+        }
+        StudioUi.layoutPicker(this, page.templateId) {
+            AlbumStore.setTemplateForPage(pageIndex, it)
+            showPage(pageIndex)
+            showToast(getString(R.string.msg_layout_applied))
+        }
+    }
+
+    private fun editCaption() {
+        val i = AlbumStore.indexForSlot(pageIndex, pageView.selectedSlot)
+        if (i < 0) {
+            showToast("اختر صورة أولاً")
+            return
+        }
+        StudioUi.askText(this, "تعليق الصورة", AlbumStore.photos[i].caption) {
+            AlbumStore.setCaption(i, it)
+            showPage(pageIndex)
+        }
     }
 
     private fun showToast(msg: String) {

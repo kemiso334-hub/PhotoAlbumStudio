@@ -1,7 +1,5 @@
 package com.photoalbumstudio
 
-import android.graphics.RectF
-
 /**
  * One editorial layout template: one to six image slots within a page.
  * Coordinates are normalized to [0, 1] x [0, 1] of the page content area.
@@ -11,13 +9,16 @@ data class PageTemplate(
     val id: Int,
     val name: String,
     /** Non-overlapping slots: (left, top, right, bottom) in [0,1]. */
-    val slots: List<RectF>
-)
+    val slots: List<Box>
+) {
+    /** Slots stretched to the page with built-in spacing removed. */
+    val tight: List<Box> by lazy { Layout.tighten(slots) }
+}
 
 object Templates {
     const val DEFAULT_ID = 101
 
-    private fun s(l: Float, t: Float, r: Float, b: Float) = RectF(l, t, r, b)
+    private fun s(l: Float, t: Float, r: Float, b: Float) = Box(l, t, r, b)
 
     /** Editorial layouts. Shuffling never repeats one on adjacent pages. */
     val all: List<PageTemplate> = listOf(
@@ -82,8 +83,8 @@ object Templates {
             listOf(s(0.05f, 0.05f, 0.42f, 0.97f), s(0.48f, 0.05f, 0.97f, 0.30f),
                    s(0.48f, 0.36f, 0.97f, 0.62f), s(0.48f, 0.68f, 0.97f, 0.97f))),
         PageTemplate(21, "توازن غير متماثل",
-            listOf(s(0.05f, 0.05f, 0.38f, 0.60f), s(0.43f, 0.05f, 0.97f, 0.44f),
-                   s(0.05f, 0.66f, 0.97f, 0.97f), s(0.43f, 0.50f, 0.97f, 0.64f))),
+            listOf(s(0.05f, 0.05f, 0.38f, 0.68f), s(0.43f, 0.05f, 0.97f, 0.42f),
+                   s(0.05f, 0.74f, 0.97f, 0.97f), s(0.43f, 0.47f, 0.97f, 0.68f))),
         PageTemplate(22, "أربعة بمقاسات متضاربة",
             listOf(s(0.05f, 0.05f, 0.60f, 0.60f), s(0.65f, 0.05f, 0.97f, 0.40f),
                    s(0.65f, 0.45f, 0.97f, 0.80f), s(0.05f, 0.65f, 0.38f, 0.97f))),

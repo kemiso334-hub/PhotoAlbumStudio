@@ -9,9 +9,11 @@ import android.graphics.Paint
 import android.graphics.PointF
 import android.graphics.RectF
 import android.util.AttributeSet
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
+import android.view.ViewConfiguration
 import android.widget.Toast
 import java.util.concurrent.Executors
 import kotlin.math.hypot
@@ -56,6 +58,22 @@ class PagePreviewView @JvmOverloads constructor(
     }
 
     var onTransformChanged: ((Int, PhotoTransform) -> Unit)? = null
+    var onBeforeEdit: (() -> Unit)? = null
+    var onGestureEnd: (() -> Unit)? = null
+    var onSwap: ((Int, Int) -> Unit)? = null
+    private var editing = false
+    private var swapFrom = -1
+    private var downX = 0f
+    private var downY = 0f
+    private val longPress = Runnable {
+        // Long press picks a photo up; releasing over another one swaps them.
+        if (page?.isCover == false && selectedSlot >= 0 && !cropMode) {
+            swapFrom = selectedSlot
+            activeHandle = -1
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            invalidate()
+        }
+    }
 
     /** True = crop editing mode. */
     var cropMode: Boolean = false
@@ -71,7 +89,8 @@ class PagePreviewView @JvmOverloads constructor(
     private val slotRects = mutableListOf<RectF>()
     private val pageRect = RectF()
 
-    private var selectedSlot = -1
+    var selectedSlot = -1
+        private set
     private var activeHandle = -1   // 0..7 (TL,T,TR,R,BR,B,BL,L) or -1
     private var multiTouch = false
     private var lastX = 0f
@@ -102,30 +121,40 @@ class PagePreviewView @JvmOverloads constructor(
         this.page = page
         transforms.clear()
         transforms.addAll(page.transforms)
-        selectedSlot = if (page.uris.isEmpty()) -1 else 0
+        selectedSlot = if (page.uris.isEmpty() || page.isCover) -1 else 0
         activeHandle = -1
         layoutSlots()
         loadBitmaps()
         invalidate()
     }
 
-    fun flipHorizontal() = forTargets { it.copy(flipH = !it.flipH, l = 1f - it.r, r = 1f - it.l) }
+    fun flipHorizontal() = button { forTargets { it.copy(flipH = !it.flipH, l = 1f - it.r, r = 1f - it.l) } }
 
-    fun flipVertical() = forTargets { it.copy(flipV = !it.flipV, t = 1f - it.b, b = 1f - it.t) }
+    fun flipVertical() = button { forTargets { it.copy(flipV = !it.flipV, t = 1f - it.b, b = 1f - it.t) } }
 
     fun rotateLeft() = rotate(-90f)
 
     fun rotateRight() = rotate(90f)
 
-    private fun rotate(degrees: Float) = forTargets {
-        // A single flip mirrors the direction of rotation.
-        val step = if (it.flipH != it.flipV) -degrees else degrees
-        it.copy(rotation = (it.rotation + step + 360f) % 360f, custom = false)
+    private fun rotate(degrees: Float) = button {
+        forTargets {
+            // A single flip mirrors the direction of rotation.
+            val step = if (it.flipH != it.flipV) -degrees else degrees
+            it.copy(rotation = (it.rotation + step + 360f) % 360f, custom = false)
+        }
     }
 
-    fun resetCrop() {
-        val t = transforms.getOrNull(selectedSlot) ?: return
+    fun resetCrop() = button {
+        val t = transforms.getOrNull(selectedSlot) ?: return@button
         update(selectedSlot, t.copy(cropL = 0f, cropT = 0f, cropR = 1f, cropB = 1f, custom = false))
+    }
+
+    /** One button press is one undo step. The cover is edited through its settings. */
+    private fun button(action: () -> Unit) {
+        if (page?.isCover != false) return
+        editing = false
+        action()
+        onGestureEnd?.invoke()
     }
 
     /** Apply to the selected photo, or to all photos when none is selected. */
@@ -136,6 +165,8 @@ class PagePreviewView @JvmOverloads constructor(
     }
 
     private fun update(i: Int, t: PhotoTransform) {
+        if (transforms[i] == t) return
+        if (!editing) { editing = true; onBeforeEdit?.invoke() }
         transforms[i] = t
         onTransformChanged?.invoke(i, t)
         invalidate()
@@ -168,11 +199,12 @@ class PagePreviewView @JvmOverloads constructor(
         val current = page ?: return
         if (width == 0 || height == 0) return
         val margin = handleRadius
-        val scale = minOf((width - 2 * margin) / 210f, (height - 2 * margin) / 297f)
-        val w = 210f * scale
-        val h = 297f * scale
+        val size = current.settings.size
+        val scale = minOf((width - 2 * margin) / size.widthMm, (height - 2 * margin) / size.heightMm)
+        val w = size.widthMm * scale
+        val h = size.heightMm * scale
         pageRect.set((width - w) / 2f, (height - h) / 2f, (width + w) / 2f, (height + h) / 2f)
-        current.template.slots.forEach { slotRects.add(PageRenderer.slotRect(pageRect, it)) }
+        current.slots.forEach { slotRects.add(PageRenderer.slotRect(pageRect, it)) }
     }
 
     /** Decode the page's photos off the main thread. */
@@ -210,17 +242,16 @@ class PagePreviewView @JvmOverloads constructor(
     }
 
     override fun onDraw(canvas: Canvas) {
-        if (page == null || slotRects.isEmpty()) return
-        canvas.drawRect(pageRect, paperPaint)
+        val current = page ?: return
+        if (slotRects.isEmpty()) return
+        val bmp = bitmaps.getOrNull(selectedSlot)
+        val skip = if (cropMode && bmp != null) selectedSlot else -1
+        PageRenderer.drawPage(canvas, pageRect, current, transforms, bitmaps, skip)
         canvas.drawRect(pageRect, borderPaint)
-        for (i in transforms.indices) {
-            val bmp = bitmaps.getOrNull(i) ?: continue
-            if (cropMode && i == selectedSlot) continue
-            PageRenderer.draw(canvas, bmp, slotRects[i], transforms[i])
-        }
+        if (bmp == null) return
         // Handles and the crop view go on top of every photo.
-        val bmp = bitmaps.getOrNull(selectedSlot) ?: return
         if (cropMode) drawCropView(canvas, bmp)
+        else if (swapFrom >= 0) canvas.drawRect(slotRects[swapFrom], cropOverlayPaint)
         else drawHandles(canvas, visibleFrame(selectedSlot, bmp))
     }
 
@@ -259,7 +290,7 @@ class PagePreviewView @JvmOverloads constructor(
     private fun cropBox(full: RectF, t: PhotoTransform): RectF {
         val c = RectF(t.cropL, t.cropT, t.cropR, t.cropB)
         PageRenderer.orientation(t).mapRect(c)
-        return PageRenderer.slotRect(full, c)
+        return PageRenderer.slotRect(full, Box(c.left, c.top, c.right, c.bottom))
     }
 
     private fun drawCropView(canvas: Canvas, bmp: Bitmap) {
@@ -284,12 +315,17 @@ class PagePreviewView @JvmOverloads constructor(
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (!cropMode) scaleDetector.onTouchEvent(event)
+        if (page?.isCover != false) return true
+        if (!cropMode && swapFrom < 0) scaleDetector.onTouchEvent(event)
 
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 parent?.requestDisallowInterceptTouchEvent(true)
                 multiTouch = false
+                editing = false
+                swapFrom = -1
+                downX = event.x
+                downY = event.y
                 lastX = event.x
                 lastY = event.y
                 val bmp = bitmaps.getOrNull(selectedSlot)
@@ -307,12 +343,19 @@ class PagePreviewView @JvmOverloads constructor(
                     } ?: -1
                     invalidate()
                 }
+                if (activeHandle < 0) postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
+                removeCallbacks(longPress)
                 multiTouch = true
                 activeHandle = -1
             }
             MotionEvent.ACTION_MOVE -> {
+                // Ignore finger jitter so a tap or long press does not move the photo.
+                val slop = ViewConfiguration.get(context).scaledTouchSlop
+                if (!editing && hypot(event.x - downX, event.y - downY) < slop) return true
+                removeCallbacks(longPress)
+                if (swapFrom >= 0) return true
                 if (cropMode) {
                     if (activeHandle >= 0) dragCropHandle(activeHandle, event.x, event.y)
                 } else if (!multiTouch) {
@@ -322,7 +365,19 @@ class PagePreviewView @JvmOverloads constructor(
                 lastX = event.x
                 lastY = event.y
             }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> activeHandle = -1
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                removeCallbacks(longPress)
+                activeHandle = -1
+                val from = swapFrom
+                swapFrom = -1
+                if (from >= 0 && event.actionMasked == MotionEvent.ACTION_UP) {
+                    val to = slotRects.indices.firstOrNull {
+                        it < transforms.size && slotRects[it].contains(event.x, event.y)
+                    }
+                    if (to != null && to != from) onSwap?.invoke(from, to)
+                    invalidate()
+                } else if (editing) onGestureEnd?.invoke()
+            }
         }
         return true
     }
@@ -400,6 +455,7 @@ class PagePreviewView @JvmOverloads constructor(
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         generation++
+        removeCallbacks(longPress)
         executor.shutdown()
         recycleBitmaps()
     }

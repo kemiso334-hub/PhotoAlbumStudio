@@ -12,6 +12,12 @@ import android.print.PrintManager
 
 object PrintHelper {
 
+    private fun mediaSize(size: PageSize): PrintAttributes.MediaSize = when (size) {
+        PageSize.A4 -> PrintAttributes.MediaSize.ISO_A4
+        PageSize.A5 -> PrintAttributes.MediaSize.ISO_A5
+        PageSize.SQUARE -> PrintAttributes.MediaSize("square21", "21x21 cm", 8268, 8268)
+    }
+
     /** [context] must be an Activity. */
     fun printAlbum(context: Context) {
         val pages = AlbumStore.snapshot()
@@ -62,7 +68,7 @@ object PrintHelper {
         }
 
         val attributes = PrintAttributes.Builder()
-            .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
+            .setMediaSize(mediaSize(pages.first().settings.size))
             .build()
         context.getSystemService(PrintManager::class.java)
             .print("Photo Album Studio", adapter, attributes)

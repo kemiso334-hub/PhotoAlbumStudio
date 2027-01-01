@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
+import android.graphics.RectF
 import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
@@ -48,6 +49,19 @@ object ImageUtil {
         } catch (_: OutOfMemoryError) {
             null
         }
+    }
+
+    /** Width / height of the photo as displayed (EXIF applied); 1 if unreadable. */
+    fun aspect(resolver: ContentResolver, uri: Uri): Float = try {
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, o) }
+        if (o.outWidth <= 0 || o.outHeight <= 0) 1f else {
+            val r = RectF(0f, 0f, o.outWidth.toFloat(), o.outHeight.toFloat())
+            orientationMatrix(resolver, uri).mapRect(r)
+            r.width() / r.height()
+        }
+    } catch (_: Exception) {
+        1f
     }
 
     /** Matrix that turns the stored pixels upright (EXIF needs Android 7.0+ for streams). */
