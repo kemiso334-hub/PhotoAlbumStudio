@@ -453,8 +453,12 @@ class PagePreviewView @JvmOverloads constructor(
                     val dx = (event.x - lastX) / slot.width().coerceAtLeast(1f)
                     val dy = (event.y - lastY) / slot.height().coerceAtLeast(1f)
                     val w = t.r - t.l; val h = t.b - t.t
-                    val nl = (t.l + dx).coerceIn(0f, 1f - w)
-                    val nt = (t.t + dy).coerceIn(0f, 1f - h)
+                    val minL = minOf(0f, 1f - w)
+                    val maxL = maxOf(0f, 1f - w)
+                    val minT = minOf(0f, 1f - h)
+                    val maxT = maxOf(0f, 1f - h)
+                    val nl = (t.l + dx).coerceIn(minL, maxL)
+                    val nt = (t.t + dy).coerceIn(minT, maxT)
                     transforms[activeSlot] = t.copy(l = nl, r = nl + w, t = nt, b = nt + h)
                     customized.add(activeSlot)
                     lastX = event.x; lastY = event.y
