@@ -3,145 +3,134 @@ package com.photoalbumstudio
 import android.content.ContentResolver
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
-import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.pdf.PdfDocument
-import android.net.Uri
 import java.io.OutputStream
 
-/**
- * Generates a single A4 PDF album. One page at a time; each photo is decoded to slot
- * size, drawn, then recycled immediately, so RAM stays flat regardless of album size.
- *
- * Photos are fit-inside their slot (full photo visible, aspect preserved) and slots
- * reach the page edges with zero margins/gaps.
- */
-object PdfExporter {
+/** Drawing rules shared by the preview, the PDF export and printing. */
+object PageRenderer {
 
-    private const val DPI = 150f
-    private val MM_TO_PX = DPI / 25.4f
-    private val PAGE_W = (210f * MM_TO_PX).toInt()
-    private val PAGE_H = (297f * MM_TO_PX).toInt()
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
-    /**
-     * Render [pages] (each exactly four URIs) with their templates into a PDF written to [out].
-     * [onProgress] receives (completedPages, totalPages).
-     */
-    fun export(
-        resolver: ContentResolver,
-        pages: List<List<Uri>>,
-        templates: List<PageTemplate>,
-        out: OutputStream,
-        pageTransforms: List<MutableList<PhotoTransform>> = emptyList(),
-        onProgress: ((Int, Int) -> Unit)? = null
-    ): Boolean {
-        val document = PdfDocument()
-        var ok = true
-        var drawn = 0
-        try {
-            val total = pages.size
-            val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-            for (i in pages.indices) {
-                val pageInfo = PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, i + 1).create()
-            val page = document.startPage(pageInfo)
-            val canvas = page.canvas
-                drawPaper(canvas, paint)
-                val uris = pages[i]
-                val template = templates[i]
-                val slots = computeSlots(template)
-                val transforms = pageTransforms.getOrElse(i) { mutableListOf() }
-                for (j in uris.indices) {
-                    if (j >= slots.size) break
-                    val slot = slots[j]
-                    val reqW = slot.width().toInt().coerceAtLeast(1)
-                    val reqH = slot.height().toInt().coerceAtLeast(1)
-                    var bmp: Bitmap? = null
-                    try {
-                        bmp = ImageUtil.decodeSampledBitmap(resolver, uris[j], reqW, reqH)
-                        if (bmp != null && !bmp.isRecycled) {
-                            val t = if (j < transforms.size) transforms[j] else PhotoTransform()
-                            drawPhotoTransformed(canvas, bmp, slot, t)
-                        }
-                    } catch (_: Exception) {
-                        // Skip a single bad image but keep building the album.
-                    } finally {
-                        if (bmp != null && !bmp.isRecycled) bmp.recycle()
-                    }
-                }
-                document.finishPage(page)
-                drawn++
-                onProgress?.invoke(drawn, total)
-            }
-            document.writeTo(out)
-        } catch (_: Exception) {
-            ok = false
-        } finally {
-            try { document.close() } catch (_: Exception) {}
-            try { out.flush() } catch (_: Exception) {}
-            try { out.close() } catch (_: Exception) {}
-        }
-        return ok
+    /** Slot rectangle of a template inside [page]. */
+    fun slotRect(page: RectF, slot: RectF): RectF = RectF(
+        page.left + slot.left * page.width(),
+        page.top + slot.top * page.height(),
+        page.left + slot.right * page.width(),
+        page.top + slot.bottom * page.height()
+    )
+
+    /** Rotation then flip around the centre of the unit square (source -> as seen). */
+    fun orientation(t: PhotoTransform): Matrix = Matrix().apply {
+        postRotate(t.rotation, 0.5f, 0.5f)
+        postScale(if (t.flipH) -1f else 1f, if (t.flipV) -1f else 1f, 0.5f, 0.5f)
     }
 
-    private fun drawPaper(canvas: Canvas, paint: Paint) {
-        paint.color = 0xFFFFFFFF.toInt()
-        canvas.drawRect(0f, 0f, PAGE_W.toFloat(), PAGE_H.toFloat(), paint)
-    }
+    private fun sideways(t: PhotoTransform) = Math.round(t.rotation / 90f) % 2 != 0
 
-    private fun computeSlots(template: PageTemplate): List<RectF> {
-        // Fixed 2x2 grid with small gaps, filling the A4 page.
-        val cw = PAGE_W.toFloat()
-        val ch = PAGE_H.toFloat()
-        return listOf(
-            RectF(0f, 0f, cw * 0.485f, ch * 0.485f),
-            RectF(cw * 0.515f, 0f, cw, ch * 0.485f),
-            RectF(0f, ch * 0.515f, cw * 0.485f, ch),
-            RectF(cw * 0.515f, ch * 0.515f, cw, ch)
+    private fun source(bmp: Bitmap, t: PhotoTransform) = RectF(
+        bmp.width * t.cropL, bmp.height * t.cropT,
+        bmp.width * t.cropR, bmp.height * t.cropB
+    )
+
+    /** Where the photo's frame sits: the user's rectangle, or fit-inside by default. */
+    fun frame(bmp: Bitmap, slot: RectF, t: PhotoTransform): RectF {
+        if (t.custom) return slotRect(slot, RectF(t.l, t.t, t.r, t.b))
+        val src = source(bmp, t)
+        val w = if (sideways(t)) src.height() else src.width()
+        val h = if (sideways(t)) src.width() else src.height()
+        val scale = minOf(slot.width() / w, slot.height() / h)
+        val dw = w * scale
+        val dh = h * scale
+        return RectF(
+            slot.centerX() - dw / 2f, slot.centerY() - dh / 2f,
+            slot.centerX() + dw / 2f, slot.centerY() + dh / 2f
         )
     }
 
-    /** Draw photo with the user's rect transform: crop, rect, flip, rotation. */
-    private fun drawPhotoTransformed(canvas: Canvas, bmp: Bitmap, slot: RectF, t: PhotoTransform) {
-        val src = RectF(
-            bmp.width * t.cropL.coerceIn(0f, 1f),
-            bmp.height * t.cropT.coerceIn(0f, 1f),
-            bmp.width * t.cropR.coerceIn(0f, 1f),
-            bmp.height * t.cropB.coerceIn(0f, 1f)
-        )
-        if (src.width() < 1f || src.height() < 1f) return
-        val dest = destRectFor(slot, src, t)
-        if (dest.width() < 1f || dest.height() < 1f) return
-        val cx = dest.centerX(); val cy = dest.centerY()
+    /** Draw the cropped photo so it covers its frame without ever stretching. */
+    fun draw(canvas: Canvas, bmp: Bitmap, slot: RectF, t: PhotoTransform) {
+        val src = source(bmp, t)
+        val dest = frame(bmp, slot, t)
+        if (src.width() < 1f || src.height() < 1f || dest.width() < 1f || dest.height() < 1f) return
+        val w = if (sideways(t)) src.height() else src.width()
+        val h = if (sideways(t)) src.width() else src.height()
+        val scale = maxOf(dest.width() / w, dest.height() / h)
 
         val m = Matrix()
-        m.setRectToRect(src, dest, Matrix.ScaleToFit.FILL)
-        if (t.rotation != 0f) m.postRotate(t.rotation, cx, cy)
-        if (t.flipH || t.flipV) m.postScale(if (t.flipH) -1f else 1f, if (t.flipV) -1f else 1f, cx, cy)
+        m.postTranslate(-src.centerX(), -src.centerY())
+        m.postRotate(t.rotation)
+        m.postScale(if (t.flipH) -scale else scale, if (t.flipV) -scale else scale)
+        m.postTranslate(dest.centerX(), dest.centerY())
+
+        // The clip must also exclude the cropped-away part of the bitmap.
+        val visible = RectF(src)
+        m.mapRect(visible)
 
         canvas.save()
         canvas.clipRect(slot)
-        canvas.drawBitmap(bmp, m, null)
+        canvas.clipRect(dest)
+        canvas.clipRect(visible)
+        canvas.drawBitmap(bmp, m, paint)
         canvas.restore()
     }
+}
 
-    /** rect-normalized dest; default (0,0,1,1) = fit-inside. */
-    private fun destRectFor(slot: RectF, src: RectF, t: PhotoTransform): RectF {
-        val isDefault = t.l == 0f && t.t == 0f && t.r == 1f && t.b == 1f
-        if (isDefault) {
-            val scale = Math.min(slot.width() / src.width(), slot.height() / src.height())
-            val dw = src.width() * scale
-            val dh = src.height() * scale
-            val cx = slot.centerX(); val cy = slot.centerY()
-            return RectF(cx - dw / 2f, cy - dh / 2f, cx + dw / 2f, cy + dh / 2f)
+/**
+ * Writes the album as an A4 PDF, one page at a time. Each photo is decoded for its
+ * slot, drawn, then recycled.
+ */
+object PdfExporter {
+
+    /** A4 in PostScript points (1/72 inch), the unit PdfDocument uses. */
+    private const val PAGE_W = 595
+    private const val PAGE_H = 842
+    private const val PIXELS_PER_POINT = 200f / 72f
+    private const val MAX_SIDE = 3000
+
+    /** Returns false on failure, cancellation, or if any photo could not be read. */
+    fun export(
+        resolver: ContentResolver,
+        pages: List<AlbumPage>,
+        out: OutputStream,
+        isCancelled: () -> Boolean = { false },
+        onProgress: ((Int, Int) -> Unit)? = null
+    ): Boolean {
+        val document = PdfDocument()
+        return try {
+            val pageRect = RectF(0f, 0f, PAGE_W.toFloat(), PAGE_H.toFloat())
+            for (i in pages.indices) {
+                if (isCancelled()) return false
+                val album = pages[i]
+                val page = document.startPage(PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, i + 1).create())
+                page.canvas.drawColor(Color.WHITE)
+                for (j in album.uris.indices) {
+                    val slot = PageRenderer.slotRect(pageRect, album.template.slots[j])
+                    val t = album.transforms[j]
+                    val crop = minOf(t.cropR - t.cropL, t.cropB - t.cropT).coerceAtLeast(0.08f)
+                    val zoom = if (t.custom) maxOf(1f, t.r - t.l, t.b - t.t) else 1f
+                    val side = (maxOf(slot.width(), slot.height()) * PIXELS_PER_POINT * zoom / crop)
+                        .toInt().coerceAtMost(MAX_SIDE)
+                    // A missing photo fails the export rather than leaving a silent blank.
+                    val bmp = ImageUtil.decodeSampledBitmap(resolver, album.uris[j], side) ?: return false
+                    PageRenderer.draw(page.canvas, bmp, slot, t)
+                    bmp.recycle()
+                }
+                document.finishPage(page)
+                onProgress?.invoke(i + 1, pages.size)
+            }
+            document.writeTo(out)
+            out.flush()
+            true
+        } catch (_: Exception) {
+            false
+        } catch (_: OutOfMemoryError) {
+            false
+        } finally {
+            try { document.close() } catch (_: Exception) {}
         }
-        return RectF(
-            slot.left + t.l * slot.width(),
-            slot.top + t.t * slot.height(),
-            slot.left + t.r * slot.width(),
-            slot.top + t.b * slot.height()
-        )
     }
-
 }

@@ -20,16 +20,15 @@ class PreviewActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AlbumStore.init(this)
         setContentView(R.layout.activity_preview)
 
         findViewById<TextView>(R.id.btn_back).setOnClickListener { finish() }
 
         pageView = findViewById(R.id.page_preview) ?: throw RuntimeException("Missing view: page_preview")
         tvPageInfo = findViewById(R.id.tv_page_count) ?: throw RuntimeException("Missing view: tv_page_count")
-        pageView.onTransformChanged = { i, t ->
-            val transforms = AlbumStore.pageTransforms.getOrElse(pageIndex) { null }
-            if (transforms != null && i in transforms.indices) transforms[i] = t
-        }
+        pageView.onTransformChanged = { slot, t -> AlbumStore.setTransform(pageIndex, slot, t) }
+        pageIndex = savedInstanceState?.getInt(KEY_PAGE) ?: 0
         findViewById<Button>(R.id.btn_flip_h).setOnClickListener {
             pageView.flipHorizontal()
             showToast(getString(R.string.msg_flip_h))
@@ -58,14 +57,7 @@ class PreviewActivity : Activity() {
         }
 
         findViewById<Button>(R.id.btn_save_page).setOnClickListener {
-            // transforms are persisted immediately via onTransformChanged; explicit save confirms.
-            val p = pageIndex
-            val transforms = AlbumStore.pageTransforms.getOrElse(p) { emptyList<PhotoTransform>() }
-            // ensure list size matches current page images
-            val tforms = AlbumStore.pageTransforms.getOrElse(p) { null }
-            if (tforms != null && tforms.size < AlbumStore.pages[p].size) {
-                while (tforms.size < AlbumStore.pages[p].size) tforms.add(PhotoTransform())
-            }
+            AlbumStore.save()
             showToast(getString(R.string.msg_page_saved))
         }
 
@@ -90,32 +82,33 @@ class PreviewActivity : Activity() {
             ShareHelper.shareAlbum(this)
         }
 
-        showPage(0)
+        showPage(pageIndex)
     }
 
-    override fun onResume() {
-        super.onResume()
-        if (AlbumStore.pages.isNotEmpty()) showPage(pageIndex)
+    override fun onPause() {
+        super.onPause()
+        AlbumStore.save()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt(KEY_PAGE, pageIndex)
     }
 
     private fun showPage(index: Int) {
-        if (AlbumStore.pages.isEmpty()) {
+        if (AlbumStore.pageCount == 0) {
             finish()
             return
         }
-        pageIndex = index.coerceIn(0, AlbumStore.pages.size - 1)
-        val transforms = AlbumStore.pageTransforms.getOrElse(pageIndex) { emptyList() }
-        pageView.setPage(AlbumStore.pages[pageIndex], transforms)
-        tvPageInfo.text = getString(R.string.page_of, pageIndex + 1, AlbumStore.pages.size)
+        pageIndex = index.coerceIn(0, AlbumStore.pageCount - 1)
+        pageView.setPage(AlbumStore.page(pageIndex))
+        tvPageInfo.text = getString(R.string.page_of, pageIndex + 1, AlbumStore.pageCount)
     }
 
     private fun showLayoutPicker() {
-        val names = Templates.all.map { it.name }.toTypedArray()
-        val currentId = AlbumStore.templateForPage(pageIndex).id
-        var checked = 0
-        for ((i, t) in Templates.all.withIndex()) {
-            if (t.id == currentId) { checked = i; break }
-        }
+        val names = Templates.all.map { "${it.name} (${it.slots.size})" }.toTypedArray()
+        val currentId = AlbumStore.page(pageIndex).template.id
+        val checked = Templates.all.indexOfFirst { it.id == currentId }
         AlertDialog.Builder(this)
             .setTitle(getString(R.string.change_layout))
             .setSingleChoiceItems(names, checked) { dialog, which ->
@@ -130,5 +123,9 @@ class PreviewActivity : Activity() {
 
     private fun showToast(msg: String) {
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+    }
+
+    private companion object {
+        const val KEY_PAGE = "page"
     }
 }

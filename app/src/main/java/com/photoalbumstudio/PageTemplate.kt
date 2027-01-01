@@ -3,21 +3,23 @@ package com.photoalbumstudio
 import android.graphics.RectF
 
 /**
- * One editorial layout template: exactly four image slots within a page.
+ * One editorial layout template: one to six image slots within a page.
  * Coordinates are normalized to [0, 1] x [0, 1] of the page content area.
  * Slots preserve aspect ratio; images are fitted (centerInside), never stretched.
  */
 data class PageTemplate(
     val id: Int,
     val name: String,
-    /** Four non-overlapping slots: (left, top, right, bottom) in [0,1]. */
+    /** Non-overlapping slots: (left, top, right, bottom) in [0,1]. */
     val slots: List<RectF>
 )
 
 object Templates {
+    const val DEFAULT_ID = 101
+
     private fun s(l: Float, t: Float, r: Float, b: Float) = RectF(l, t, r, b)
 
-    /** 24 distinct asymmetric editorial layouts. Adjacent pages must not repeat. */
+    /** Editorial layouts. Shuffling never repeats one on adjacent pages. */
     val all: List<PageTemplate> = listOf(
         PageTemplate(1, "اثنان طويلان + صغيران يمين",
             listOf(s(0.05f, 0.05f, 0.47f, 0.50f), s(0.05f, 0.52f, 0.47f, 0.97f),
@@ -33,13 +35,13 @@ object Templates {
                    s(0.46f, 0.40f, 0.71f, 0.97f), s(0.74f, 0.40f, 0.97f, 0.97f))),
         PageTemplate(5, "موزاييك غير متناظرة",
             listOf(s(0.05f, 0.05f, 0.55f, 0.44f), s(0.60f, 0.05f, 0.97f, 0.70f),
-                   s(0.05f, 0.50f, 0.62f, 0.97f), s(0.68f, 0.74f, 0.97f, 0.97f))),
+                   s(0.05f, 0.50f, 0.57f, 0.97f), s(0.68f, 0.74f, 0.97f, 0.97f))),
         PageTemplate(6, "شريط كبير أعلاه + ثلاثة أسفله",
             listOf(s(0.05f, 0.05f, 0.97f, 0.38f), s(0.05f, 0.46f, 0.40f, 0.97f),
                    s(0.46f, 0.46f, 0.71f, 0.97f), s(0.74f, 0.46f, 0.97f, 0.97f))),
         PageTemplate(7, "عمود طويل يمين + ثلاثة يسار",
-            listOf(s(0.56f, 0.05f, 0.97f, 0.97f), s(0.05f, 0.05f, 0.42f, 0.44f),
-                   s(0.47f, 0.05f, 0.53f, 0.70f), s(0.05f, 0.50f, 0.53f, 0.97f))),
+            listOf(s(0.56f, 0.05f, 0.97f, 0.97f), s(0.05f, 0.05f, 0.28f, 0.44f),
+                   s(0.31f, 0.05f, 0.53f, 0.44f), s(0.05f, 0.50f, 0.53f, 0.97f))),
         PageTemplate(8, "اثنان أفقيان أعلاه + طولان أدناه",
             listOf(s(0.05f, 0.05f, 0.47f, 0.44f), s(0.53f, 0.05f, 0.97f, 0.44f),
                    s(0.05f, 0.52f, 0.47f, 0.97f), s(0.53f, 0.52f, 0.97f, 0.97f))),
@@ -65,7 +67,7 @@ object Templates {
             listOf(s(0.05f, 0.05f, 0.28f, 0.28f), s(0.72f, 0.05f, 0.97f, 0.28f),
                    s(0.05f, 0.72f, 0.28f, 0.97f), s(0.72f, 0.72f, 0.97f, 0.97f))),
         PageTemplate(16, "عمودي طويل مركز + جانبان",
-            listOf(s(0.30f, 0.05f, 0.70f, 0.97f), s(0.05f, 0.05f, 0.28f, 0.48f),
+            listOf(s(0.30f, 0.05f, 0.70f, 0.48f), s(0.05f, 0.05f, 0.28f, 0.48f),
                    s(0.72f, 0.05f, 0.97f, 0.48f), s(0.05f, 0.52f, 0.97f, 0.97f))),
         PageTemplate(17, "ثلاثة عمودي اليسار + أفقي يمين",
             listOf(s(0.05f, 0.05f, 0.34f, 0.32f), s(0.05f, 0.36f, 0.34f, 0.64f),
@@ -76,7 +78,7 @@ object Templates {
         PageTemplate(19, "صغيرين فوق + طويلين تحت",
             listOf(s(0.05f, 0.05f, 0.47f, 0.30f), s(0.53f, 0.05f, 0.97f, 0.30f),
                    s(0.05f, 0.36f, 0.47f, 0.97f), s(0.53f, 0.36f, 0.97f, 0.97f))),
-        PageTemplate(20, "صورة واحدة تملأ Seite + ثلاث شريطية",
+        PageTemplate(20, "صورة واحدة تملأ الصفحة + ثلاث شريطية",
             listOf(s(0.05f, 0.05f, 0.42f, 0.97f), s(0.48f, 0.05f, 0.97f, 0.30f),
                    s(0.48f, 0.36f, 0.97f, 0.62f), s(0.48f, 0.68f, 0.97f, 0.97f))),
         PageTemplate(21, "توازن غير متماثل",
@@ -90,7 +92,7 @@ object Templates {
                    s(0.57f, 0.05f, 0.97f, 0.44f), s(0.57f, 0.50f, 0.97f, 0.97f))),
 
         // ---- 1 photo: full page ----
-        PageTemplate(101, "صورة تملأ الصفحة كاملة",
+        PageTemplate(100, "صورة تملأ الصفحة كاملة",
             listOf(s(0.05f, 0.05f, 0.97f, 0.97f))),
 
         // ---- 2 photos ----
@@ -154,10 +156,10 @@ object Templates {
 
         // ---- 4 photos equal, fill page (DEFAULT) ----
         PageTemplate(101, "أربعة متساوية تملئ الصفحة",
-            listOf(s(0f, 0f, 0.50f, 0.50f), s(0.50f, 0f, 1f, 0.50f),
-                   s(0f, 0.50f, 0.50f, 1f), s(0.50f, 0.50f, 1f, 1f)))
+            listOf(s(0f, 0f, 0.493f, 0.495f), s(0.507f, 0f, 1f, 0.495f),
+                   s(0f, 0.505f, 0.493f, 1f), s(0.507f, 0.505f, 1f, 1f)))
     )
 
-    fun byId(id: Int): PageTemplate = all.firstOrNull { it.id == id } ?: all[0]
-    val count: Int get() = all.size
+    fun byId(id: Int): PageTemplate =
+        all.firstOrNull { it.id == id } ?: all.first { it.id == DEFAULT_ID }
 }

@@ -16,6 +16,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AlbumStore.init(this)
         setContentView(R.layout.activity_main)
 
         tvCount = findViewById(R.id.tv_selected_count)
@@ -33,6 +34,7 @@ class MainActivity : Activity() {
                 addCategory(Intent.CATEGORY_OPENABLE)
                 type = "image/*"
                 putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
             }
             startActivityForResult(intent, REQUEST_PICK)
         }
@@ -90,10 +92,24 @@ class MainActivity : Activity() {
                 }
             } ?: run { data?.data?.let { uris.add(it) } }
             if (uris.isNotEmpty()) {
+                keepAccess(uris)
                 AlbumStore.setSelection(uris)
             }
         }
         refreshUI()
+    }
+
+    /** Keep read access after the app is closed, and release the previous album's grants. */
+    private fun keepAccess(uris: List<Uri>) {
+        val read = Intent.FLAG_GRANT_READ_URI_PERMISSION
+        for (old in contentResolver.persistedUriPermissions) {
+            if (old.uri !in uris) {
+                try { contentResolver.releasePersistableUriPermission(old.uri, read) } catch (_: Exception) {}
+            }
+        }
+        for (uri in uris) {
+            try { contentResolver.takePersistableUriPermission(uri, read) } catch (_: Exception) {}
+        }
     }
 
     private fun refreshUI() {

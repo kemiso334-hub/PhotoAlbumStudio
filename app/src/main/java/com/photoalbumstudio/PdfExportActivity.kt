@@ -4,8 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
+import android.view.View
 import android.widget.Button
 import android.widget.ProgressBar
 import android.widget.TextView
@@ -19,6 +18,7 @@ class PdfExportActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AlbumStore.init(this)
         setContentView(R.layout.activity_pdf_export)
 
         // btn_back is a TextView in this layout.
@@ -45,38 +45,32 @@ class PdfExportActivity : Activity() {
     }
 
     private fun exportTo(uri: Uri) {
+        val button = findViewById<Button>(R.id.btn_choose_location)
+        button.isEnabled = false
         progress.isIndeterminate = true
-        progress.visibility = android.view.View.VISIBLE
-        tvStatus.text = getString(R.string.msg_pdf_exported) + " …"
+        progress.visibility = View.VISIBLE
+        tvStatus.text = "…"
 
-        val pages = AlbumStore.pages
-        val templates = AlbumStore.pageTemplates.map { Templates.byId(it) }
+        val pages = AlbumStore.snapshot()
+        val resolver = applicationContext.contentResolver
 
         Thread {
-            var ok = false
-            var out: java.io.OutputStream? = null
-            try {
-                out = contentResolver.openOutputStream(uri, "w") ?: run { ok = false; return@Thread }
-                ok = PdfExporter.export(contentResolver, pages, templates, out) { done, total ->
-                    Handler(Looper.getMainLooper()).post {
-                        tvStatus.text = "$done / $total"
-                    }
-                }
-            } catch (e: Exception) {
-                ok = false
-            } finally {
-                try { out?.close() } catch (_: Exception) {}
-                Handler(Looper.getMainLooper()).post {
-                    progress.visibility = android.view.View.GONE
-                    if (ok) {
-                        tvStatus.text = getString(R.string.msg_pdf_exported) + " $uri"
-                        Toast.makeText(this@PdfExportActivity,
-                            getString(R.string.msg_pdf_exported) + " " + uri,
-                            Toast.LENGTH_LONG).show()
-                    } else {
-                        tvStatus.text = getString(R.string.msg_export_failed)
-                    }
-                }
+            val ok = try {
+                pages.isNotEmpty() && resolver.openOutputStream(uri, "w")?.use { out ->
+                    PdfExporter.export(resolver, pages, out, onProgress = { done, total ->
+                        runOnUiThread { tvStatus.text = "$done / $total" }
+                    })
+                } == true
+            } catch (_: Exception) {
+                false
+            }
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                button.isEnabled = true
+                progress.visibility = View.GONE
+                val message = getString(if (ok) R.string.msg_pdf_exported else R.string.msg_export_failed)
+                tvStatus.text = message
+                Toast.makeText(this, message, Toast.LENGTH_LONG).show()
             }
         }.start()
     }
