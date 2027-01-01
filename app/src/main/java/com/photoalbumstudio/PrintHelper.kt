@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.RectF
 import android.net.Uri
 import android.os.Bundle
@@ -143,8 +144,17 @@ object PrintHelper {
     }
 
     private fun drawPhotoTransformed(canvas: Canvas, bmp: Bitmap, slot: RectF, t: PhotoTransform) {
-        val baseScale = Math.min(slot.width() / bmp.width.toFloat(), slot.height() / bmp.height.toFloat())
+        val src = RectF(
+            bmp.width * t.cropL.coerceIn(0f, 1f),
+            bmp.height * t.cropT.coerceIn(0f, 1f),
+            bmp.width * t.cropR.coerceIn(0f, 1f),
+            bmp.height * t.cropB.coerceIn(0f, 1f)
+        )
+        if (src.width() < 1f || src.height() < 1f) return
+        val baseScale = Math.min(slot.width() / src.width(), slot.height() / src.height())
         val scale = baseScale * t.scale
+        val dw = src.width() * scale
+        val dh = src.height() * scale
         val cx = slot.left + slot.width() / 2f + t.dx
         val cy = slot.top + slot.height() / 2f + t.dy
 
@@ -152,9 +162,9 @@ object PrintHelper {
         canvas.clipRect(slot)
         canvas.translate(cx, cy)
         canvas.rotate(t.rotation)
-        canvas.scale(if (t.flipH) -scale else scale, if (t.flipV) -scale else scale)
-        canvas.translate(-bmp.width / 2f, -bmp.height / 2f)
-        canvas.drawBitmap(bmp, 0f, 0f, null)
+        canvas.scale(if (t.flipH) -1f else 1f, if (t.flipV) -1f else 1f)
+        canvas.translate(-dw / 2f, -dh / 2f)
+        canvas.drawBitmap(bmp, Rect(src.left.toInt(), src.top.toInt(), src.right.toInt(), src.bottom.toInt()), RectF(0f, 0f, dw, dh), null)
         canvas.restore()
     }
 }

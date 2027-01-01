@@ -3,9 +3,8 @@ package com.photoalbumstudio
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.Matrix
 import android.graphics.Paint
-import android.graphics.PointF
+import android.graphics.Rect
 import android.graphics.RectF
 import android.net.Uri
 import android.util.AttributeSet
@@ -14,22 +13,13 @@ import android.view.ScaleGestureDetector
 import android.view.View
 import android.widget.Toast
 import kotlin.math.hypot
-import kotlin.math.cos
-import kotlin.math.sin
 
 /**
  * Fixed 2x2 grid page preview (A4): four photos per page, two on top and two on
- * bottom. Each photo space is half the page (10.5 x 14.85 cm for A4) with a small
- * gap between photos and zero margin from page edges.
- *
- * Per-photo editing (per slot):
- * - Drag: pan inside its slot.
- * - Pinch: uniform zoom (aspect kept).
- * - 8 resize handles (4 corners + 4 midpoints): each moves only its edge(s).
- *     TL → left+top, T → top, TR → right+top, R → right,
- *     BR → right+bottom, B → bottom, BL → left+bottom, L → left.
- * - Flip H/V, rotate L/R 90°.
- * Default: each photo is fit-inside its slot (aspect preserved) until resized.
+ * bottom. Each photo space is half the page (10.5 x 14.85 cm) with a gap between
+ * photos and zero margin from page edges. Each photo is fit-inside its slot (full
+ * photo visible, aspect preserved), then the user can pan, zoom, flip, rotate,
+ * and crop it.
  */
 class PagePreviewView @JvmOverloads constructor(
     context: Context,
@@ -47,47 +37,62 @@ class PagePreviewView @JvmOverloads constructor(
         style = Paint.Style.STROKE
         strokeWidth = 1f
     }
-    private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val cropOverlayPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0x66000000
+        style = Paint.Style.FILL
+    }
+    private val cropHandlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xFFFFFFFF.toInt()
         style = Paint.Style.FILL
     }
-    private val handleStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val cropHandleStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xFF0B6E6E.toInt()
+        style = Paint.Style.STROKE
+        strokeWidth = 4f
+    }
+    private val cropBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFFFFFFF.toInt()
         style = Paint.Style.STROKE
         strokeWidth = 3f
     }
 
     private val gapDp = 4f
-    private val handleRadius = 16f
-    private val MIN_RECT = 0.06f // normalized min width/height
+    private val handleRadius = 22f
+
+    /** Slot currently selected by the user (last touched). */
+    private var selectedSlot = -1
 
     var uris: List<Uri> = emptyList()
 
     var transforms: MutableList<PhotoTransform> = mutableListOf()
     var onTransformChanged: ((Int, PhotoTransform) -> Unit)? = null
 
+    /** True = crop editing mode (4 corner handles adjust the crop rectangle). */
+    var cropMode: Boolean = false
+        set(value) {
+            field = value
+            invalidate()
+        }
+
     private val bitmaps = mutableListOf<Bitmap?>()
     private val slotRects = mutableListOf<RectF>()
     private val pageRect = RectF()
-    private val customized = mutableSetOf<Int>()
     private var pageW = 0f
     private var pageH = 0f
 
     private var activeSlot = -1
-    private var activeHandle = -1  // 0..7
-    private var selectedSlot = 0
     private var lastX = 0f
     private var lastY = 0f
-    private var pinchBase: PhotoTransform? = null
+    /** Crop handle being dragged: -1 none, 0 TL, 1 TR, 2 BL, 3 BR. */
+    private var activeCropHandle = -1
 
     private val scaleDetector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
         override fun onScale(detector: ScaleGestureDetector): Boolean {
             val i = activeSlot
-            if (i in transforms.indices && activeHandle < 0) {
-                if (pinchBase == null) pinchBase = transforms[i]
-                val base = pinchBase ?: transforms[i]
-                val rect = scaleRect(base, detector.scaleFactor)
-                transforms[i] = base.copy(l = rect.left, t = rect.top, r = rect.right, b = rect.bottom).also { customized.add(i) }
+            if (i in transforms.indices && !cropMode) {
+                val t = transforms[i]
+                val newScale = (t.scale * detector.scaleFactor).coerceIn(0.25f, 6f)
+                transforms[i] = t.copy(scale = newScale)
                 invalidate()
                 onTransformChanged?.invoke(i, transforms[i])
             }
@@ -97,12 +102,9 @@ class PagePreviewView @JvmOverloads constructor(
 
     fun setPage(uris: List<Uri>, transforms: List<PhotoTransform>? = null) {
         this.uris = uris.take(4)
-        customized.clear()
         this.transforms = (transforms?.toMutableList() ?: MutableList(this.uris.size) { PhotoTransform() })
         while (this.transforms.size < this.uris.size) this.transforms.add(PhotoTransform())
         selectedSlot = if (this.uris.isEmpty()) -1 else 0
-        activeHandle = -1
-        pinchBase = null
         recycleBitmaps()
         bitmaps.clear()
         slotRects.clear()
@@ -112,41 +114,25 @@ class PagePreviewView @JvmOverloads constructor(
         invalidate()
     }
 
+    /** Flip the selected photo horizontally; if none selected, flip all. */
     fun flipHorizontal(index: Int = -1) {
-        val target = if (index >= 0 && index in transforms.indices) index else selectedSlot
+        val target = if (index >= 0) index else selectedSlot
         val targets = if (target >= 0 && target in transforms.indices) listOf(target) else transforms.indices.toList()
         for (i in targets) {
-            transforms[i] = transforms[i].copy(flipH = !transforms[i].flipH)
+            val t = transforms[i]
+            transforms[i] = t.copy(flipH = !t.flipH)
             onTransformChanged?.invoke(i, transforms[i])
         }
         invalidate()
     }
 
+    /** Flip the selected photo vertically; if none selected, flip all. */
     fun flipVertical(index: Int = -1) {
-        val target = if (index >= 0 && index in transforms.indices) index else selectedSlot
+        val target = if (index >= 0) index else selectedSlot
         val targets = if (target >= 0 && target in transforms.indices) listOf(target) else transforms.indices.toList()
         for (i in targets) {
-            transforms[i] = transforms[i].copy(flipV = !transforms[i].flipV)
-            onTransformChanged?.invoke(i, transforms[i])
-        }
-        invalidate()
-    }
-
-    fun rotateLeft(index: Int = -1) {
-        val target = if (index >= 0 && index in transforms.indices) index else selectedSlot
-        val targets = if (target >= 0 && target in transforms.indices) listOf(target) else transforms.indices.toList()
-        for (i in targets) {
-            transforms[i] = transforms[i].copy(rotation = transforms[i].rotation - 90f)
-            onTransformChanged?.invoke(i, transforms[i])
-        }
-        invalidate()
-    }
-
-    fun rotateRight(index: Int = -1) {
-        val target = if (index >= 0 && index in transforms.indices) index else selectedSlot
-        val targets = if (target >= 0 && target in transforms.indices) listOf(target) else transforms.indices.toList()
-        for (i in targets) {
-            transforms[i] = transforms[i].copy(rotation = transforms[i].rotation + 90f)
+            val t = transforms[i]
+            transforms[i] = t.copy(flipV = !t.flipV)
             onTransformChanged?.invoke(i, transforms[i])
         }
         invalidate()
@@ -156,27 +142,6 @@ class PagePreviewView @JvmOverloads constructor(
 
     private fun recycleBitmaps() {
         bitmaps.forEach { if (it != null) it.recycle() }
-    }
-
-    /** Fit-inside rect (normalized 0..1 within slot) for a bitmap in a slot. */
-    private fun fitInsideRect(slot: RectF, bmp: Bitmap): FloatArray {
-        val slotW = slot.width().coerceAtLeast(1f)
-        val slotH = slot.height().coerceAtLeast(1f)
-        val imgAspect = bmp.width.toFloat() / bmp.height.toFloat()
-        val slotAspect = slotW / slotH
-        val l: Float; var r: Float; var t: Float; var b: Float
-        if (imgAspect >= slotAspect) {
-            // width-limited
-            val imgH = slotW / imgAspect
-            l = 0f; r = 1f
-            t = (slotH - imgH) / 2f / slotH; b = t + imgH / slotH
-        } else {
-            // height-limited
-            val imgW = slotH * imgAspect
-            r = (slotW - imgW) / 2f / slotW; l = r + imgW / slotW
-            t = 0f; b = 1f
-        }
-        return floatArrayOf(l, t, r, b)
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -212,12 +177,6 @@ class PagePreviewView @JvmOverloads constructor(
             bitmaps[i] = bmp
             if (bmp == null) {
                 Toast.makeText(context, "فشل تحميل الصورة ${i + 1}", Toast.LENGTH_SHORT).show()
-                continue
-            }
-            // default rect = fit-inside (aspect preserved) unless user customized
-            if (!customized.contains(i)) {
-                val r = fitInsideRect(slotRects[i], bmp)
-                transforms[i] = transforms[i].copy(l = r[0], t = r[1], r = r[2], b = r[3])
             }
         }
         invalidate()
@@ -234,95 +193,203 @@ class PagePreviewView @JvmOverloads constructor(
             val t = if (i < transforms.size) transforms[i] else PhotoTransform()
             if (slot != null && bmp != null) {
                 drawPhoto(canvas, bmp, slot, t)
-                if (i == selectedSlot) drawResizeHandles(canvas, slot, bmp, t)
+                if (cropMode && i == selectedSlot) drawCropUi(canvas, bmp, slot, t)
             }
         }
     }
 
-    private fun rectFor(i: Int, slot: RectF, t: PhotoTransform): RectF =
-        RectF(
-            slot.left + t.l * slot.width(),
-            slot.top + t.t * slot.height(),
-            slot.left + t.r * slot.width(),
-            slot.top + t.b * slot.height()
-        )
-
+    /** Draw photo fit-inside the slot, then apply scale + pan + flip + rotation + crop. */
     private fun drawPhoto(canvas: Canvas, bmp: Bitmap, slot: RectF, t: PhotoTransform) {
-        val rectPx = rectFor(0, slot, t)
-        val matrix = Matrix()
-        matrix.setRectToRect(RectF(0f, 0f, bmp.width.toFloat(), bmp.height.toFloat()), rectPx, Matrix.ScaleToFit.FILL)
-        if (t.flipH) matrix.postScale(-1f, 1f, bmp.width / 2f, bmp.height / 2f)
-        if (t.flipV) matrix.postScale(1f, -1f, bmp.width / 2f, bmp.height / 2f)
+        val src = cropSourceRect(bmp, t)
+        val baseScale = Math.min(slot.width() / src.width(), slot.height() / src.height())
+        val scale = baseScale * t.scale
+        val dw = src.width() * scale
+        val dh = src.height() * scale
+        val cx = slot.left + slot.width() / 2f + t.dx
+        val cy = slot.top + slot.height() / 2f + t.dy
+
         canvas.save()
         canvas.clipRect(slot)
-        canvas.rotate(t.rotation, rectPx.centerX(), rectPx.centerY())
-        canvas.drawBitmap(bmp, matrix, null)
+        canvas.translate(cx, cy)
+        canvas.rotate(t.rotation)
+        canvas.scale(if (t.flipH) -1f else 1f, if (t.flipV) -1f else 1f)
+        canvas.translate(-dw / 2f, -dh / 2f)
+        canvas.drawBitmap(bmp, Rect(src.left.toInt(), src.top.toInt(), src.right.toInt(), src.bottom.toInt()), RectF(0f, 0f, dw, dh), null)
         canvas.restore()
     }
 
-    /** 8 handles: corners + midpoints (axis-aligned to the rect). */
-    private fun handleCenters(slot: RectF, bmp: Bitmap, t: PhotoTransform): Array<PointF> {
-        val rectPx = rectFor(0, slot, t)
-        val lw = rectPx.width() / 2f
-        val lh = rectPx.height() / 2f
-        val cx = rectPx.centerX()
-        val cy = rectPx.centerY()
-        val lx = arrayOf(-lw, 0f, lw, lw, lw, 0f, -lw, -lw)
-        val ly = arrayOf(-lh, -lh, -lh, 0f, lh, lh, lh, 0f)
-        val out = Array(8) { idx -> PointF(cx + lx[idx], cy + ly[idx]) }
-        return out
+    private fun cropSourceRect(bmp: Bitmap, t: PhotoTransform): RectF {
+        val l = t.cropL.coerceIn(0f, 1f)
+        val tt = t.cropT.coerceIn(0f, 1f)
+        val r = t.cropR.coerceIn(0f, 1f)
+        val b = t.cropB.coerceIn(0f, 1f)
+        val left = minOf(l, r - 0.01f).coerceAtLeast(0f)
+        val top = minOf(tt, b - 0.01f).coerceAtLeast(0f)
+        val right = maxOf(r, left + 0.01f).coerceAtMost(1f)
+        val bottom = maxOf(b, top + 0.01f).coerceAtMost(1f)
+        return RectF(bmp.width * left, bmp.height * top, bmp.width * right, bmp.height * bottom)
     }
 
-    private fun drawResizeHandles(canvas: Canvas, bmp: Bitmap, slot: RectF, t: PhotoTransform) {
-        val centers = handleCenters(slot, bmp, t)
-        for (p in centers) {
-            canvas.drawCircle(p.x, p.y, handleRadius, handlePaint)
-            canvas.drawCircle(p.x, p.y, handleRadius, handleStroke)
+    /** The on-screen rect of the (cropped) photo inside its slot (for crop handles). */
+    private fun photoDestRect(bmp: Bitmap, slot: RectF, t: PhotoTransform): RectF {
+        val src = cropSourceRect(bmp, t)
+        val baseScale = Math.min(slot.width() / src.width(), slot.height() / src.height())
+        val scale = baseScale * t.scale
+        val dw = src.width() * scale
+        val dh = src.height() * scale
+        val cx = slot.left + slot.width() / 2f + t.dx
+        val cy = slot.top + slot.height() / 2f + t.dy
+        return RectF(cx - dw / 2f, cy - dh / 2f, cx + dw / 2f, cy + dh / 2f)
+    }
+
+    private fun drawCropUi(canvas: Canvas, bmp: Bitmap, slot: RectF, t: PhotoTransform) {
+        val dest = photoDestRect(bmp, slot, t)
+        // dim outside the crop area
+        canvas.save()
+        canvas.clipRect(slot)
+        canvas.drawRect(dest.left, dest.top, dest.right, dest.top.coerceAtLeast(dest.top), cropOverlayPaint)
+        canvas.restore()
+
+        // border of the crop area
+        canvas.drawRect(dest, cropBorderPaint)
+
+        // 4 corner handles
+        val corners = arrayOf(
+            Pair(dest.left, dest.top), Pair(dest.right, dest.top),
+            Pair(dest.left, dest.bottom), Pair(dest.right, dest.bottom)
+        )
+        for ((x, y) in corners) {
+            canvas.drawCircle(x, y, handleRadius, cropHandlePaint)
+            canvas.drawCircle(x, y, handleRadius, cropHandleStroke)
         }
     }
 
+    fun rotateLeft(index: Int = -1) {
+        val target = if (index >= 0 && index in transforms.indices) index else selectedSlot
+        val targets = if (target >= 0 && target in transforms.indices) listOf(target) else transforms.indices.toList()
+        for (i in targets) {
+            val t = transforms[i]
+            transforms[i] = t.copy(rotation = t.rotation - 90f)
+            onTransformChanged?.invoke(i, transforms[i])
+        }
+        invalidate()
+    }
+
+    fun rotateRight(index: Int = -1) {
+        val target = if (index >= 0 && index in transforms.indices) index else selectedSlot
+        val targets = if (target >= 0 && target in transforms.indices) listOf(target) else transforms.indices.toList()
+        for (i in targets) {
+            val t = transforms[i]
+            transforms[i] = t.copy(rotation = t.rotation + 90f)
+            onTransformChanged?.invoke(i, transforms[i])
+        }
+        invalidate()
+    }
+
+    /** Reset the crop of the selected photo to the full image. */
+    fun resetCrop(index: Int = -1) {
+        val target = if (index >= 0 && index in transforms.indices) index else selectedSlot
+        if (target in transforms.indices) {
+            transforms[target] = transforms[target].copy(cropL = 0f, cropT = 0f, cropR = 1f, cropB = 1f)
+            onTransformChanged?.invoke(target, transforms[target])
+            invalidate()
+        }
+    }
+
+    /** Apply the current crop to the selected photo (keeps values; UI confirms). */
+    fun applyCrop(index: Int = -1) {
+        // nothing to compute — crop is applied live via transform
+        invalidate()
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        scaleDetector.onTouchEvent(event)
+        if (!cropMode) scaleDetector.onTouchEvent(event)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 activeSlot = slotIndexAt(event.x, event.y)
-                if (activeSlot >= 0) selectedSlot = activeSlot
-                val handle = if (activeSlot >= 0) handleIndexAt(activeSlot, event.x, event.y) else -1
-                activeHandle = handle
+                if (activeSlot < 0) { selectedSlot = -1 }
+                if (cropMode && activeSlot >= 0) {
+                    // hit test crop corner handles
+                    val bmp = bitmaps.getOrNull(activeSlot)
+                    val slot = slotRects[activeSlot]
+                    val t = transforms[activeSlot]
+                    if (bmp != null) {
+                        val dest = photoDestRect(bmp, slot, t)
+                        val corners = arrayOf(
+                            Pair(dest.left, dest.top), Pair(dest.right, dest.top),
+                            Pair(dest.left, dest.bottom), Pair(dest.right, dest.bottom)
+                        )
+                        activeCropHandle = -1
+                        for ((idx, c) in corners.withIndex()) {
+                            if (hypot((event.x - c.first).toDouble(), (event.y - c.second).toDouble()) <= handleRadius * 1.5f) {
+                                activeCropHandle = idx
+                                selectedSlot = activeSlot
+                                break
+                            }
+                        }
+                    }
+                    lastX = event.x
+                    lastY = event.y
+                    return true
+                }
+                selectedSlot = activeSlot
                 lastX = event.x
                 lastY = event.y
             }
             MotionEvent.ACTION_MOVE -> {
-                when {
-                    activeHandle >= 0 && activeSlot in transforms.indices -> {
-                        resizeFromHandle(activeSlot, activeHandle, event.x, event.y)
+                if (cropMode) {
+                    if (activeCropHandle >= 0 && activeSlot in transforms.indices) {
+                        dragCrop(activeSlot, activeCropHandle, event.x, event.y)
                         invalidate()
                         onTransformChanged?.invoke(activeSlot, transforms[activeSlot])
                     }
-                    activeSlot in transforms.indices && activeHandle < 0 && !scaleDetector.isInProgress -> {
-                        val slot = slotRects[activeSlot]
-                        val t = transforms[activeSlot]
-                        val dxN = (event.x - lastX) / slot.width().coerceAtLeast(1f)
-                        val dyN = (event.y - lastY) / slot.height().coerceAtLeast(1f)
-                        val l = (t.l + dxN).coerceIn(-0.5f, 0.5f)
-                        val r = (t.r + dxN).coerceIn(l + MIN_RECT, 1f)
-                        val tt = (t.t + dyN).coerceIn(-0.5f, 0.5f)
-                        val b = (t.b + dyN).coerceIn(tt + MIN_RECT, 1f)
-                        transforms[activeSlot] = t.copy(l = l, r = r, t = tt, b = b).also { customized.add(activeSlot) }
-                        lastX = event.x
-                        lastY = event.y
-                        invalidate()
-                        onTransformChanged?.invoke(activeSlot, transforms[activeSlot])
-                    }
+                    return true
+                }
+                if (activeSlot in transforms.indices && !scaleDetector.isInProgress) {
+                    val t = transforms[activeSlot]
+                    val slot = slotRects[activeSlot]
+                    val dx = event.x - lastX
+                    val dy = event.y - lastY
+                    val newDx = (t.dx + dx).coerceIn(-slot.width() / 2f, slot.width() / 2f)
+                    val newDy = (t.dy + dy).coerceIn(-slot.height() / 2f, slot.height() / 2f)
+                    transforms[activeSlot] = t.copy(dx = newDx, dy = newDy)
+                    lastX = event.x
+                    lastY = event.y
+                    invalidate()
+                    onTransformChanged?.invoke(activeSlot, transforms[activeSlot])
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                activeHandle = -1
                 activeSlot = -1
-                pinchBase = null
+                activeCropHandle = -1
             }
         }
         return true
+    }
+
+    /** Drag a crop corner: converts screen → source-normalized crop coordinates. */
+    private fun dragCrop(i: Int, handle: Int, x: Float, y: Float) {
+        val bmp = bitmaps.getOrNull(i) ?: return
+        val slot = slotRects[i]
+        val t = transforms[i]
+        val dest = photoDestRect(bmp, slot, t)
+        if (dest.width() < 1f || dest.height() < 1f) return
+        val fx = (x - dest.left) / dest.width()
+        val fy = (y - dest.top) / dest.height()
+        val cropW = t.cropR - t.cropL
+        val cropH = t.cropB - t.cropT
+        val sx = (t.cropL + fx * cropW).coerceIn(0f, 1f)
+        val sy = (t.cropT + fy * cropH).coerceIn(0f, 1f)
+        val minCrop = 0.08f
+        var l = t.cropL; var tt = t.cropT; var r = t.cropR; var b = t.cropB
+        when (handle) {
+            0 -> { l = minOf(sx, r - minCrop); tt = minOf(sy, b - minCrop) }
+            1 -> { r = maxOf(sx, l + minCrop); tt = minOf(sy, b - minCrop) }
+            2 -> { l = minOf(sx, r - minCrop); b = maxOf(sy, tt + minCrop) }
+            3 -> { r = maxOf(sx, l + minCrop); b = maxOf(sy, tt + minCrop) }
+        }
+        transforms[i] = t.copy(cropL = l.coerceIn(0f, 1f), cropT = tt.coerceIn(0f, 1f),
+            cropR = r.coerceIn(0f, 1f), cropB = b.coerceIn(0f, 1f))
     }
 
     private fun slotIndexAt(x: Float, y: Float): Int {
@@ -332,54 +399,6 @@ class PagePreviewView @JvmOverloads constructor(
         return -1
     }
 
-    private fun handleIndexAt(i: Int, x: Float, y: Float): Int {
-        val slot = slotRects.getOrNull(i) ?: return -1
-        val bmp = bitmaps.getOrNull(i) ?: return -1
-        val t = transforms.getOrNull(i) ?: return -1
-        val centers = handleCenters(slot, bmp, t)
-        for (idx in 0..7) {
-            if (hypot((x - centers[idx].x).toDouble(), (y - centers[idx].y).toDouble()) <= handleRadius) return idx
-        }
-        return -1
-    }
-
-    /** Scale rect about its center by factor. */
-    private fun scaleRect(base: PhotoTransform, factor: Float): RectF {
-        val l = base.l; val t = base.t; val r = base.r; val b = base.b
-        val cx = (l + r) / 2f
-        val cy = (t + b) / 2f
-        val halfW = (r - l) / 2f * factor
-        val halfH = (b - t) / 2f * factor
-        return RectF(cx - halfW, cy - halfH, cx + halfW, cy + halfH)
-    }
-
-    /** Resize a single photo by moving the appropriate edges per handle. */
-    private fun resizeFromHandle(i: Int, handle: Int, x: Float, y: Float) {
-        val slot = slotRects[i]
-        val t = transforms[i]
-        val nx = (x - slot.left) / slot.width().coerceAtLeast(1f)
-        val ny = (y - slot.top) / slot.height().coerceAtLeast(1f)
-        var l = t.l; var r = t.r; var tt = t.t; var b = t.b
-        when (handle) {
-            0 -> { l = nx; tt = ny }        // TL: left + top
-            1 -> { tt = ny }                // T: top only
-            2 -> { r = nx; tt = ny }        // TR: right + top
-            3 -> { r = nx }                 // R: right only
-            4 -> { r = nx; b = ny }         // BR: right + bottom
-            5 -> { b = ny }                 // B: bottom only
-            6 -> { l = nx; b = ny }         // BL: left + bottom
-            7 -> { l = nx }                 // L: left only
-        }
-        // clamp into slot and enforce min size
-        l = l.coerceIn(-0.5f, 1f)
-        r = r.coerceIn(l + MIN_RECT, 1f + 0.5f)
-        tt = tt.coerceIn(-0.5f, 1f)
-        b = b.coerceIn(tt + MIN_RECT, 1f + 0.5f)
-        if (r - l < MIN_RECT) r = l + MIN_RECT
-        if (b - tt < MIN_RECT) b = tt + MIN_RECT
-        transforms[i] = t.copy(l = l, t = tt, r = r, b = b).also { customized.add(i) }
-    }
-
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         recycleBitmaps()
@@ -387,13 +406,15 @@ class PagePreviewView @JvmOverloads constructor(
     }
 }
 
-/** Per-photo rect within its slot (normalized 0..1) + edit flags. */
 data class PhotoTransform(
-    val l: Float = 0f,
-    val t: Float = 0f,
-    val r: Float = 1f,
-    val b: Float = 1f,
+    val scale: Float = 1f,
+    val dx: Float = 0f,
+    val dy: Float = 0f,
     val flipH: Boolean = false,
     val flipV: Boolean = false,
-    val rotation: Float = 0f
+    val rotation: Float = 0f,
+    val cropL: Float = 0f,
+    val cropT: Float = 0f,
+    val cropR: Float = 1f,
+    val cropB: Float = 1f
 )

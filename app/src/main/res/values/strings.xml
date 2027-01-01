@@ -40,6 +40,10 @@
     <string name="msg_flip_v">تم قلب الصورة عموديًا</string>
     <string name="rotate_left">تدوير يسار</string>
     <string name="rotate_right">تدوير يمين</string>
+    <string name="crop_mode">قص الصورة</string>
+    <string name="crop_reset">إعادة القص</string>
+    <string name="msg_crop_on">وضع القص: اسحب الزوايا لتحديد المنطقة</string>
+    <string name="msg_crop_off">تم إنهاء وضع القص</string>
     <string name="save_page">حفظ الصفحة</string>
     <string name="msg_page_saved">تم حفظ تعديلات الصفحة</string>
 

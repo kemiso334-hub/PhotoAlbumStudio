@@ -91,7 +91,6 @@ object AlbumStore {
     private fun rebuild() {
         pages.clear()
         pageTemplates.clear()
-        pageTransforms.clear()
         val n = selectedUris.size
         if (n == 0) return
         val pageCount = estimatedPages
